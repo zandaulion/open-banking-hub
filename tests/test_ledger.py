@@ -335,3 +335,31 @@ def test_a_quiet_account_does_not_hold_net_worth_back(conn, rules):
                  " SELECT id, '2026-10-31T06:00:00+00:00', 'ITAV', 10000, currency FROM accounts")
     ledger.rebuild(conn, rules, today=date(2026, 10, 31))
     assert queries.net_worth_history(conn, months=6, today=date(2026, 10, 31))["from"] == "2026-06"
+
+
+def test_a_balance_reported_with_and_without_the_overdraft_counts_only_own_money(conn, rules):
+    sync.register_session(conn, session("BRD", [("cur", "RON", "CACC")]))
+    store(conn, "cur", [tx("10", f"2026-11-{d:02d}") for d in range(1, 7)])
+    old, new = "2026-11-19T06:00:00+00:00", "2026-11-20T06:00:00+00:00"
+    # Each type twice, the second time plus a 5,000 overdraft; an older sync without it must not matter.
+    conn.executemany("INSERT INTO balance_snapshots(account_id, fetched_at, balance_type, amount_minor, currency)"
+                     " SELECT id, ?, ?, ?, 'RON' FROM accounts",
+                     [(old, "XPCD", 90000), (new, "XPCD", 120000), (new, "XPCD", 620000),
+                      (new, "OTHR", 100000), (new, "OTHR", 600000)])
+    ledger.rebuild(conn, rules, today=date(2026, 11, 20))
+    b = queries.balances(conn)
+    assert b["total_ron"] == 1000.0 and b["accounts"][0]["overdraft"] == 5000.0
+    nw = queries.net_worth_history(conn, months=1, today=date(2026, 11, 20))["months"]
+    assert nw[-1]["net_worth_ron"] == 1000.0
+    # Using the overdraft shows as money owed.
+    conn.executemany("INSERT INTO balance_snapshots(account_id, fetched_at, balance_type, amount_minor, currency)"
+                     " SELECT id, '2026-11-21T06:00:00+00:00', 'OTHR', ?, 'RON' FROM accounts", [(-20000,), (480000,)])
+    assert queries.balances(conn)["total_ron"] == -200.0
+
+
+def test_an_account_with_one_balance_has_no_overdraft(conn, rules):
+    sync.register_session(conn, session("Revolut", [("me", "RON", "CACC")]))
+    conn.execute("INSERT INTO balance_snapshots(account_id, fetched_at, balance_type, amount_minor, currency)"
+                 " SELECT id, '2026-11-20T06:00:00+00:00', 'ITAV', 100000, 'RON' FROM accounts")
+    acc = queries.balances(conn)["accounts"][0]
+    assert acc["amount"] == 1000.0 and "overdraft" not in acc

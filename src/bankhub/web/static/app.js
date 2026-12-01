@@ -1587,7 +1587,8 @@ async function renderAccounts() {
       h('button', { class: 'rowbtn', onclick: () => openRenameSheet(a, d.groups) },
         h('div', { class: 'row-head' }, h('span', { class: 'name' }, a.name), h('span', { class: 'amt num' }, money(a.amount, a.currency))),
         h('div', { class: 'row-sub' }, h('span', {}, `${a.institution}${a.name !== a.alias ? ` · ${a.alias}` : ''}`),
-          h('span', {}, a.currency !== 'RON' ? ron(a.amount_ron) : '')))))),
+          h('span', {}, a.currency !== 'RON' ? ron(a.amount_ron) : '')),
+        a.overdraft ? h('div', { class: 'row-sub' }, h('span', {}, `Overdraft limit ${money(a.overdraft, a.currency)}, not counted as yours`)) : '')))),
     h('p', { class: 'faint', style: 'margin:8px 0 0;font-size:13px' }, "Tap an account to rename it, or to put it in a group (someone else's money). Names stay in this app; AI assistants see the neutral label."));
   const groupCards = d.groups.map((g) => {
     const list = b.accounts.filter((a) => a.group_id === g.id);

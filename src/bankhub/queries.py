@@ -40,13 +40,31 @@ def sync_status(conn: sqlite3.Connection) -> dict:
     return {"banks": banks, "last_run": dict(last_run) if last_run else None, "latest_transaction_date": latest}
 
 
+# Some banks report each balance twice, once plus the account's overdraft (BRD does, on current accounts with
+# one). Of the latest sync's balances, the type the bank lists last is used, and of that type the lowest
+# figure: the account's own money. The difference is the overdraft, shown apart.
+_LATEST = "(SELECT max(fetched_at) FROM balance_snapshots WHERE account_id = {a})"
+_TYPE = "(SELECT balance_type FROM balance_snapshots WHERE account_id = {a} ORDER BY fetched_at DESC, id DESC LIMIT 1)"
+
+
+def own_balance_id(account: str = "a.id") -> str:
+    """SQL for the id of an account's current balance snapshot (its own money, without any overdraft)."""
+    return (f"(SELECT s.id FROM balance_snapshots s WHERE s.account_id = {account}"
+            f" AND s.fetched_at = {_LATEST.format(a=account)} AND s.balance_type = {_TYPE.format(a=account)}"
+            f" ORDER BY s.amount_minor, s.id DESC LIMIT 1)")
+
+
+def overdraft_minor(account: str = "a.id") -> str:
+    return (f"(SELECT max(s.amount_minor) - min(s.amount_minor) FROM balance_snapshots s WHERE s.account_id = {account}"
+            f" AND s.fetched_at = {_LATEST.format(a=account)} AND s.balance_type = {_TYPE.format(a=account)})")
+
+
 def balances(conn: sqlite3.Connection) -> dict:
     rows = _rows(conn.execute(
-        """SELECT a.alias AS account, a.institution, CASE WHEN a.group_id IS NOT NULL THEN 'dependent' WHEN a.source = 'statement' THEN 'card' ELSE 'own' END AS role, b.currency, b.amount_minor / 100.0 AS amount,
-                  b.balance_type, b.fetched_at
+        f"""SELECT a.alias AS account, a.institution, CASE WHEN a.group_id IS NOT NULL THEN 'dependent' WHEN a.source = 'statement' THEN 'card' ELSE 'own' END AS role, b.currency, b.amount_minor / 100.0 AS amount,
+                  b.balance_type, b.fetched_at, {overdraft_minor()} / 100.0 AS overdraft
            FROM accounts a JOIN balance_snapshots b ON b.account_id = a.id
-           WHERE a.active = 1 AND b.id = (SELECT id FROM balance_snapshots WHERE account_id=a.id
-                                          ORDER BY fetched_at DESC, id DESC LIMIT 1)
+           WHERE a.active = 1 AND b.id = {own_balance_id()}
            ORDER BY a.alias"""))
     rates = RateTable(conn)
     today = date.today().isoformat()
@@ -54,6 +72,8 @@ def balances(conn: sqlite3.Connection) -> dict:
     dependent_ron = 0.0
     card_ron = 0.0
     for r in rows:
+        if not r["overdraft"]:
+            del r["overdraft"]
         ron = rates.to_ron(r["amount"], r["currency"], today)
         r["amount_ron"] = round(ron, 2) if ron is not None else None
         # An account in a group (someone else's money) is shown, but is not part of my total.
@@ -297,7 +317,8 @@ def net_worth_history(conn: sqlite3.Connection, *, months: int = 24, today: date
                     series[m] += value
                     cards_by_month[m] += value
             continue
-        latest = snaps[-1]
+        latest = conn.execute(f"SELECT fetched_at, amount_minor, currency FROM balance_snapshots"
+                              f" WHERE id = {own_balance_id('?')}", (acc["id"],) * 3).fetchone()
         rows = conn.execute("SELECT booking_date, amount FROM transactions_clean WHERE account_alias = ? AND status = 'booked'",
                             (acc["alias"],)).fetchall()
         if rows:

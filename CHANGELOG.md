@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Overdrafts: some banks (BRD) report each balance twice, once including the account's overdraft. The
+  overdraft was counted as your money in Accounts, net worth and the low-balance alert. Now the balance
+  without it is used everywhere, and Accounts shows the overdraft limit apart; money used from it shows as a
+  negative balance.
 - Pending payments (card payments the bank has not settled yet) now count in Month, the charts, groups and
   the weekly summary as soon as they arrive, so the app is up to date the same day. Month says how much of
   the total is still pending. The MCP tools are unchanged: they keep their own `include_pending` switch.

@@ -17,6 +17,8 @@ from urllib.parse import urlsplit
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
+from .. import queries
+
 DEFAULTS = {
     "large_payment_ron": 2000,     # a single payment at or above this; 0 = off
     "balance_below_ron": 0,        # total of all accounts below this; 0 = off
@@ -271,9 +273,8 @@ def evaluate(conn: sqlite3.Connection, s: dict, data_dir: Path, today: date) -> 
 
     if s["balance_below_ron"]:
         total = conn.execute(
-            """SELECT sum(b.amount_minor / 100.0) FROM accounts a JOIN balance_snapshots b ON b.account_id = a.id
-               WHERE a.active = 1 AND a.group_id IS NULL AND a.currency = 'RON' AND b.id = (SELECT id FROM balance_snapshots
-                     WHERE account_id = a.id ORDER BY fetched_at DESC, id DESC LIMIT 1)""").fetchone()[0]
+            f"""SELECT sum(b.amount_minor / 100.0) FROM accounts a JOIN balance_snapshots b ON b.account_id = a.id
+               WHERE a.active = 1 AND a.group_id IS NULL AND a.currency = 'RON' AND b.id = {queries.own_balance_id()}""").fetchone()[0]
         if total is not None and total < s["balance_below_ron"]:
             out.append(Alert(f"bal:{today.isoformat()}", "Balance is low",
                              f"Your RON accounts hold {_ron(total)}, below {_ron(s['balance_below_ron'])}.",

@@ -82,10 +82,10 @@ def _incomplete(conn, start: date, end: date) -> list[dict]:
     sent them yet (a sync cut short by its limit), so the week is probably not complete."""
     out = []
     for r in conn.execute(
-            """SELECT a.alias, coalesce(a.display_name, a.alias) AS name, max(c.booking_date) AS newest,
+            f"""SELECT a.alias, coalesce(a.display_name, a.alias) AS name, max(c.booking_date) AS newest,
                       sum(c.booking_date BETWEEN ? AND ?) AS before
                FROM accounts a JOIN transactions_clean c ON c.account_alias = a.alias
-               WHERE a.source = 'bank' AND a.active = 1 AND a.group_id IS NULL AND c.status = 'booked'
+               WHERE a.source = 'bank' AND a.active = 1 AND a.group_id IS NULL AND {BOOKED}
                GROUP BY a.id""", ((start - timedelta(days=56)).isoformat(), (start - timedelta(days=1)).isoformat())):
         if r["before"] >= 16 and r["newest"] < (end - timedelta(days=3)).isoformat():
             out.append({"account": r["name"], "newest": r["newest"]})

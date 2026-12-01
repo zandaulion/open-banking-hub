@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Pending payments (card payments the bank has not settled yet) now count in Month, the charts, groups and
+  the weekly summary as soon as they arrive, so the app is up to date the same day. Month says how much of
+  the total is still pending. The MCP tools are unchanged: they keep their own `include_pending` switch.
 - AI on your phone: `bankhub mcp-http` serves the read-only, redacted MCP tools to Claude's custom
   connectors, so the Claude app can answer questions about your spending. OAuth 2.1 with PKCE; only
   Claude's callback addresses can register; you approve with a one-time pairing code from the new

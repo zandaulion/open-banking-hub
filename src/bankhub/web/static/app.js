@@ -563,6 +563,7 @@ async function renderMonth(params) {
     h('p', { class: 'eyebrow' }, 'Spent'),
     h('div', { class: 'hero num' }, nf0.format(d.spent_ron), h('small', {}, 'RON')),
     h('div', { class: 'delta' }, deltaSpan(pctChange(d.spent_ron, compareTo)), ` ${compareText} (${ron(compareTo)})`),
+    d.pending_ron >= 1 ? h('p', { class: 'faint pending-note' }, `Includes ${ron(d.pending_ron)} pending at the bank`) : '',
     h('div', { class: 'tiles' },
       h('div', { class: 'tile' }, h('div', { class: 'label' }, 'Income'), h('div', { class: 'value num' }, nf0.format(d.income_ron))),
       h('div', { class: 'tile' }, h('div', { class: 'label' }, over && hasIncome ? 'Over income by' : 'Left'),

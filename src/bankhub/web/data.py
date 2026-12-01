@@ -19,8 +19,11 @@ from ..recurring import group_key
 PAYEE = """CASE WHEN c.counterparty_type = 'merchant' THEN c.merchant
                 WHEN c.is_internal_transfer = 1 THEN 'Own account'
                 ELSE coalesce(nullif(t.counterparty_name, ''), nullif(t.remittance, ''), c.merchant) END"""
-BOOKED = "c.status = 'booked'"
-BASE = "c.status = 'booked' AND c.is_internal_transfer = 0"
+# Pending payments (card payments the bank has not settled yet) count as soon as they arrive, so the
+# app is up to date the same day; the bank keeps the same entry when it settles them. Month says how
+# much is still pending. The MCP tools keep their own include_pending switch.
+BOOKED = "c.status IN ('booked', 'pending')"
+BASE = f"{BOOKED} AND c.is_internal_transfer = 0"
 SPENT = "c.kind IN ('spending', 'refund')"     # refunds are positive: they net against their category
 
 
@@ -41,10 +44,12 @@ def _totals(conn, start: str, end: str) -> dict:
     r = conn.execute(
         f"""SELECT -sum(CASE WHEN {SPENT} THEN c.amount_ron ELSE 0 END),
                    sum(CASE WHEN c.kind = 'income' THEN c.amount_ron ELSE 0 END),
-                   sum(CASE WHEN c.kind = 'other_in' THEN c.amount_ron ELSE 0 END)
+                   sum(CASE WHEN c.kind = 'other_in' THEN c.amount_ron ELSE 0 END),
+                   -sum(CASE WHEN {SPENT} AND c.status = 'pending' THEN c.amount_ron ELSE 0 END)
             FROM transactions_clean c WHERE {BOOKED} AND c.booking_date BETWEEN ? AND ?""", (start, end)).fetchone()
-    spent, income, other = (round(x or 0, 2) for x in r)
-    return {"spent_ron": spent, "income_ron": income, "other_in_ron": other, "left_ron": round(income - spent, 2)}
+    spent, income, other, pending = (round(x or 0, 2) for x in r)
+    return {"spent_ron": spent, "income_ron": income, "other_in_ron": other, "left_ron": round(income - spent, 2),
+            "pending_ron": pending}
 
 
 def overview(conn: sqlite3.Connection, month: str) -> dict:

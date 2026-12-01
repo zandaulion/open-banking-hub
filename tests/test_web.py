@@ -399,3 +399,12 @@ def test_assistant_settings_switch_pair_and_disconnect(cfg):
     assert st["clients"][0]["name"] == "Claude" and st["calls"][0]["tool"] == "get_net_worth"
     assert app.post("/api/assistant/clients/c1/disconnect", headers=H).json()["clients"] == []
     assert app.post("/api/assistant/clients/c1/disconnect", headers=H).status_code == 404
+
+
+def test_pending_payments_count_in_the_month_and_are_shown_apart(cfg, conn, rules):
+    today = date.today()
+    store(conn, "rev-ron", [tx("30", today.strftime("%Y-%m-04"), name="Lidl", status="PDNG")])
+    ledger.rebuild(conn, rules)
+    d = _device(cfg).get(f"/api/overview?month={today:%Y-%m}").json()
+    assert d["pending_ron"] == 30.0
+    assert d["spent_ron"] == 275.2       # 45.20 and 200 booked, plus 30 pending

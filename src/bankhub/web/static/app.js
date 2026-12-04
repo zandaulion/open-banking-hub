@@ -842,7 +842,7 @@ function categoryPicker(categories, current = '', currentSub = '') {
     // A subcategory belongs to its category: keep it only when going back to the original one.
     sub.value = cat.value === current ? (currentSub || '') : '';
   });
-  const slug = (v) => v.trim().toLowerCase().replace(/[^a-z_ ]/g, '').replace(/\s+/g, '_');
+  const slug = (v) => v.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z_ ]/g, '').replace(/\s+/g, '_');
   return {
     fields: [h('label', { class: 'field' }, 'Category', cat, newCat), h('label', { class: 'field' }, 'Subcategory', sub)],
     value: () => ({ category: cat.value === '__new' ? slug(newCat.value) : cat.value, subcategory: slug(sub.value) || null }),

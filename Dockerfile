@@ -11,7 +11,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils &
 WORKDIR /app
 COPY pyproject.toml uv.lock README.md LICENSE ./
 COPY src ./src
-RUN uv pip install --system --no-cache . && rm -rf /root/.cache
+# The locked versions (uv.lock), then the app itself without resolving anything again.
+RUN uv export --frozen --no-dev --no-emit-project -o /tmp/requirements.txt && \
+    uv pip install --system --no-cache -r /tmp/requirements.txt && \
+    uv pip install --system --no-cache --no-deps . && rm -rf /root/.cache /tmp/requirements.txt
 
 USER bankhub
 VOLUME /data

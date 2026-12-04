@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- A new category or subcategory typed with diacritics keeps its letters as plain ones ("întreținere" becomes
+  `intretinere`); before, the letters with diacritics were dropped.
+- CI and the Docker image install exactly the versions in `uv.lock`, so a new release of a dependency is
+  tested in its own update before it can break a build. (FastAPI 0.165.1 with OpenTelemetry 1.46 fails on
+  every request.)
+- McDonald's is recognised when written "MC DONALD'S".
 - Up România meal voucher cards: add the transaction report exported from Up Mobil (Excel). The card gets an
   account of its own; top-ups count as income (meal vouchers), purchases get categories by shop, and the
   balance counts as yours. Each report is checked against its own totals, overlapping reports add only what

@@ -168,18 +168,21 @@ From the terminal instead: `uv run bankhub auth start <bank>`, then
 ## Using it
 
 - **Month**: spending so far vs the same days of last month, income and what is left, categories,
-  top payees, one-offs, and a scrollable chart of every month.
+  top payees, one-offs, and a scrollable chart of every month. Pending card payments count as soon as they
+  arrive (it says how much is still pending); tap Income or Other money in for the list. At the top, the
+  weekly summary: last week against your usual week, what is worth a look and what is due.
 - **Recurring**: subscriptions and bills with month-over-month change, what is still due this
   month, and regular income.
 - **Activity**: every transaction; search by name or by amount (`38.68`, `>500`, `100-200`).
   Tap one to change its category, for that payment or for every payment to that payee, or to mark
   it as a one-off.
 - **Accounts**: what you have: balances, net worth by month, credit cards and the groups' balances, with
-  one line saying whether every bank is up to date. Tap an account to rename it or put it in a group.
+  one line saying whether every bank is up to date. An overdraft is shown apart, never counted as yours. Tap an account to rename it or put it in a group.
 - **Settings** (⚙ on Accounts, or the sidebar on a laptop): banks, their health and Sync now; adding
   statements and CSVs; groups; your categories; **notifications** for this phone (a large payment, a low
   balance, a late salary, a changed regular payment, a consent about to end, a sync or backup that stopped,
-  a card payment due) and the weekly summary; exporting your data. By default notifications say what
+  a card payment due) and the weekly summary; the **AI assistant** connection for Claude on your phone;
+  exporting your data. By default notifications say what
   happened, without amounts or payees on the lock screen. When something needs a look, Month shows a
   banner that leads here.
 - **Your data** (Settings): download every transaction as CSV, or everything (accounts, groups, cards,

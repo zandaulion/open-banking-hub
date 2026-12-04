@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.7.0 (2026-12-04)
+
 - A new category or subcategory typed with diacritics keeps its letters as plain ones ("întreținere" becomes
   `intretinere`); before, the letters with diacritics were dropped.
 - CI and the Docker image install exactly the versions in `uv.lock`, so a new release of a dependency is

@@ -668,7 +668,7 @@ async function renderMonth(params) {
       `⚠ ${r.problems[0]}${r.problems.length > 1 ? ` (and ${r.problems.length - 1} more)` : ''} · Settings`));
   }).catch(() => {});
   view.replaceChildren(weekCard, hero, oneOffs, trend, cats, people, payees,
-    h('p', { class: 'faint center-text m-foot' }, `Booked transactions only · newest ${d.newest_transaction || '—'}`));
+    h('p', { class: 'faint center-text m-foot' }, `Pending payments included · newest ${d.newest_transaction || '—'}`));
 }
 
 function weekSummaryCard(w) {

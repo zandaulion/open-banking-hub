@@ -565,10 +565,10 @@ async function renderMonth(params) {
     h('div', { class: 'delta' }, deltaSpan(pctChange(d.spent_ron, compareTo)), ` ${compareText} (${ron(compareTo)})`),
     d.pending_ron >= 1 ? h('p', { class: 'faint pending-note' }, `Includes ${ron(d.pending_ron)} pending at the bank`) : '',
     h('div', { class: 'tiles' },
-      h('div', { class: 'tile' }, h('div', { class: 'label' }, 'Income'), h('div', { class: 'value num' }, nf0.format(d.income_ron))),
+      h('button', { class: 'tile tile-link', onclick: () => go('tx', { m, kind: 'income' }) }, h('div', { class: 'label' }, 'Income ›'), h('div', { class: 'value num' }, nf0.format(d.income_ron))),
       h('div', { class: 'tile' }, h('div', { class: 'label' }, over && hasIncome ? 'Over income by' : 'Left'),
         h('div', { class: `value num ${over && hasIncome ? 'up' : ''}` }, hasIncome ? `${over ? '▲ ' : ''}${nf0.format(Math.abs(d.left_ron))}` : '—')),
-      h('div', { class: 'tile' }, h('div', { class: 'label' }, 'Other money in'), h('div', { class: 'value num' }, nf0.format(d.other_in_ron)))),
+      h('button', { class: 'tile tile-link', onclick: () => go('tx', { m, kind: 'other_in' }) }, h('div', { class: 'label' }, 'Other money in ›'), h('div', { class: 'value num' }, nf0.format(d.other_in_ron)))),
     hasIncome ? '' : h('p', { class: 'faint', style: 'margin:10px 0 0;font-size:13px' }, 'Income shows once the account your salary arrives in is linked.'));
 
   const oneOffs = d.one_offs.length ? h('section', { class: 'card m-oneoffs' },

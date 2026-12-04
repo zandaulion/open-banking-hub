@@ -30,7 +30,7 @@ merchants:
   - {name: Wolt, category: restaurants, subcategory: food_delivery, patterns: ["wolt"]}
   - {name: Bolt Food, category: restaurants, subcategory: food_delivery, patterns: ["bolt food", "bolt.eu/f", "re:bolt\\*food"]}
   - {name: Foodpanda, category: restaurants, subcategory: food_delivery, patterns: ["foodpanda"]}
-  - {name: McDonald's, category: restaurants, subcategory: fast_food, patterns: ["mcdonald"]}
+  - {name: McDonald's, category: restaurants, subcategory: fast_food, patterns: ["mcdonald", "mc donald"]}
   - {name: KFC, category: restaurants, subcategory: fast_food, patterns: ["re:\\bkfc\\b"]}
   - {name: Burger King, category: restaurants, subcategory: fast_food, patterns: ["burger king"]}
   - {name: Subway, category: restaurants, subcategory: fast_food, patterns: ["re:\\bsubway\\b"]}
@@ -241,6 +241,8 @@ bank_code_rules:
   - {codes: ["re:schimb valutar"], internal: true}
   - {codes: ["re:alim\\. conventie"], direction: credit, category: income, subcategory: salary}   # payroll credits: salary, bonus
   - {codes: ["Rambursare credit"], direction: debit, category: loans, subcategory: repayment}   # a loan instalment, principal and interest
+  # Up România meal voucher cards (statements/up.py): the monthly top-up is pay in kind
+  - {codes: ["Up top-up"], direction: credit, category: income, subcategory: meal_vouchers}
   - {codes: ["Plata asigurare"], direction: debit, category: insurance}
   - {codes: ["Plata dobanda limita credit"], direction: debit, category: loans, subcategory: interest}
   - {codes: ["Plata dobanda cont curent", "re:^plata dobanda"], direction: credit, category: income, subcategory: interest}

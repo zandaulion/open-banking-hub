@@ -1409,7 +1409,7 @@ async function openGroupSheet(g, accounts) {
 function statementPicker(onDone, label = 'Add a statement', accounts = []) {
   const msg = h('p', { class: 'muted', role: 'status', style: 'margin:8px 0 0' });
   const ask = h('div');            // "which account is this?" for files whose account Bank Hub does not recognise
-  const input = h('input', { type: 'file', accept: '.pdf,.xml,.ofx,.qfx,application/pdf,text/xml,application/xml', multiple: true, hidden: true });
+  const input = h('input', { type: 'file', accept: '.pdf,.xml,.ofx,.qfx,.xlsx,application/pdf,text/xml,application/xml,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', multiple: true, hidden: true });
   const btn = h('button', { class: 'btn primary', disabled: !!state.offline }, state.offline ? 'Needs the server' : label);
   btn.addEventListener('click', () => input.click());
   const send = (f, last, account) => api(`statements?rebuild_after=${last}${account ? `&account=${encodeURIComponent(account)}` : ''}`,
@@ -1681,8 +1681,8 @@ async function renderSettings(params) {
   const csvAccounts = b.accounts.filter((a) => a.role !== 'card');
   const statementCard = h('section', { class: 'card' }, h('h2', {}, 'Add data'),
     h('p', { class: 'faint', style: 'margin:-4px 0 10px;font-size:13px' },
-      "Add statements from your bank: BRD PDFs (current accounts and credit cards, which banks often don't share), and CAMT.053 or OFX files from any bank. For anything else, import a CSV and say which column is which. Only payments the account does not have yet are added, and the file itself is not kept."),
-    statementPicker(() => refresh(), 'Add statements (PDF, CAMT, OFX)', csvAccounts),
+      "Add statements from your bank: BRD PDFs (current accounts and credit cards, which banks often don't share), CAMT.053 or OFX files from any bank, and the Up Mobil report (Excel) for an Up meal card. For anything else, import a CSV and say which column is which. Only payments the account does not have yet are added, and the file itself is not kept."),
+    statementPicker(() => refresh(), 'Add statements (PDF, Excel, CAMT, OFX)', csvAccounts),
     h('p', { style: 'margin:10px 0 0' }, h('button', { class: 'btn', disabled: !!state.offline || !csvAccounts.length,
       onclick: () => openCsvSheet(csvAccounts) }, 'Import a CSV (any bank)')));
 

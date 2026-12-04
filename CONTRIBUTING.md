@@ -38,6 +38,9 @@ Most banks need no reader: CAMT.053 and OFX files are read as they are (`stateme
 **Accounts → Add a statement → Import a CSV** works for any bank by choosing which column is which, with
 no code. Write a reader when a bank's statements are only available as PDF, or
 for something its API leaves out, such as a credit card (BRD is the example: `src/bankhub/statements/brd.py`).
+An Excel export arrives as text too (the first sheet, tab-separated). A card with no bank connection at all
+returns an `AccountStatement` with `standalone=True` and a `holder` key, and gets an account of its own
+(Up România is the example: `src/bankhub/statements/up.py`).
 
 A reader is a module in `src/bankhub/statements/` that registers itself and is imported in `__init__.py`:
 

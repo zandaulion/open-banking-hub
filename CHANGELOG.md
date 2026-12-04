@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Up România meal voucher cards: add the transaction report exported from Up Mobil (Excel). The card gets an
+  account of its own; top-ups count as income (meal vouchers), purchases get categories by shop, and the
+  balance counts as yours. Each report is checked against its own totals, overlapping reports add only what
+  is new, and the cardholder's name is never read. Excel workbooks (.xlsx) are read with the standard library
+  only, with the unpacked size capped and DOCTYPEs refused.
 - Overdrafts: some banks (BRD) report each balance twice, once including the account's overdraft. The
   overdraft was counted as your money in Accounts, net worth and the low-balance alert. Now the balance
   without it is used everywhere, and Accounts shows the overdraft limit apart; money used from it shows as a

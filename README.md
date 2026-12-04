@@ -187,7 +187,7 @@ From the terminal instead: `uv run bankhub auth start <bank>`, then
 - **Groups**: someone else's money (a child's or a parent's accounts, a business, a person you send money
   to) goes in a group. Its own payments are shown but not counted, and what you send it counts the way you
   choose: spending in its own category, or a transfer.
-- **Statements**: add a BRD statement (PDF), a CAMT.053 or OFX file, or a CSV from any bank. A credit card that open banking
+- **Statements**: add a BRD statement (PDF), a CAMT.053 or OFX file, an Up meal card report (Excel), or a CSV from any bank. A credit card that open banking
   does not share is read from its statements, and an account's history fills in at once instead of over days
   (see [docs/BANKS.md](docs/BANKS.md#statements)).
 - **On a laptop**: a sidebar and wide layouts: Month with the chart beside the figures, Activity and

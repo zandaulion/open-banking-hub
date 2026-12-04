@@ -61,7 +61,7 @@ def overdraft_minor(account: str = "a.id") -> str:
 
 def balances(conn: sqlite3.Connection) -> dict:
     rows = _rows(conn.execute(
-        f"""SELECT a.alias AS account, a.institution, CASE WHEN a.group_id IS NOT NULL THEN 'dependent' WHEN a.source = 'statement' THEN 'card' ELSE 'own' END AS role, b.currency, b.amount_minor / 100.0 AS amount,
+        f"""SELECT a.alias AS account, a.institution, CASE WHEN a.group_id IS NOT NULL THEN 'dependent' WHEN a.source = 'statement' AND a.cash_account_type = 'CARD' THEN 'card' ELSE 'own' END AS role, b.currency, b.amount_minor / 100.0 AS amount,
                   b.balance_type, b.fetched_at, {overdraft_minor()} / 100.0 AS overdraft
            FROM accounts a JOIN balance_snapshots b ON b.account_id = a.id
            WHERE a.active = 1 AND b.id = {own_balance_id()}
@@ -302,13 +302,13 @@ def net_worth_history(conn: sqlite3.Connection, *, months: int = 24, today: date
     series = {m: 0.0 for m in span}
     cards_by_month = {m: 0.0 for m in span}
     start = span[0]
-    for acc in conn.execute("SELECT a.id, a.alias, a.currency, a.source FROM accounts a"
+    for acc in conn.execute("SELECT a.id, a.alias, a.currency, a.source, a.cash_account_type FROM accounts a"
                             " WHERE a.active = 1 AND a.group_id IS NULL"):
         snaps = conn.execute("SELECT fetched_at, amount_minor, currency FROM balance_snapshots WHERE account_id = ?"
                              " ORDER BY fetched_at, id", (acc["id"],)).fetchall()
         if not snaps:
             continue
-        if acc["source"] == "statement":
+        if acc["source"] == "statement" and acc["cash_account_type"] == "CARD":
             first_card = snaps[0]["fetched_at"][:7]
             for m in span:
                 known = [s for s in snaps if s["fetched_at"][:10] <= ends[m]]

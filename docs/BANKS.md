@@ -109,6 +109,21 @@ plans, not the PDF with the cardholder's name and address.
   warning when the statement is over 40 days old. An alert fires three days before the due date,
   unless a payment of at least the minimum to the card has already left your accounts.
 
+### Meal voucher cards (Up România)
+
+An Up Dejun card has no open banking, so its transaction report is the only source. In Up Mobil, export the
+transactions for a period (Excel), then add the file under **Settings → Add data**. The first report creates an
+account for the card; later reports add only what is new, so overlapping periods are fine.
+
+- **Top-ups are income** (income / meal vouchers): they are part of your pay. Purchases get categories by
+  shop like any card payment (supermarkets are groceries, a canteen can be given its own rule).
+- **Its balance is yours:** it counts in your total and net worth. It is read from the newest report.
+- **Checked against the report:** the purchases must add up to its debit total, the top-ups to its credit
+  total, and the opening balance plus both to the closing balance.
+- **Only what is read is kept.** The report's first row names the cardholder; it is never read. The client
+  number identifies the account only as a hash.
+- Purchases arrive when you add a report, so the weekly summary leaves the card out, as it does a credit card.
+
 ## Adding another bank
 
 Usually nothing is needed. If its data looks wrong in the app:

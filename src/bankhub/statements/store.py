@@ -34,7 +34,29 @@ def _account_tx(ln: AccountLine, ref: str, currency: str) -> dict:
             "transaction_amount": {"amount": f"{cents // 100}.{cents % 100:02d}", "currency": currency},
             "creditor": party if debit else nobody, "creditor_account": account if debit else none,
             "debtor": nobody if debit else party, "debtor_account": none if debit else account,
-            "remittance_information": [ln.text], "bank_transaction_code": {}}
+            "remittance_information": [ln.text], "bank_transaction_code": {"description": ln.code} if ln.code else {}}
+
+
+def _standalone_account(conn: sqlite3.Connection, st: AccountStatement) -> dict:
+    """The account of a card with no bank connection (a meal voucher card), created on its first statement."""
+    ident = hashlib.sha256(f"{st.bank}:{st.holder}".encode()).hexdigest()[:32]
+    row = conn.execute("SELECT id, alias, coalesce(display_name, alias) AS name FROM accounts WHERE identity_hash=?",
+                       (ident,)).fetchone()
+    if row:
+        return dict(row)
+    session = f"statement:{ident}"
+    conn.execute("INSERT INTO consents(session_id, institution, country, valid_until, created_at, status)"
+                 " VALUES (?,?,?,?,?,'statement')", (session, st.bank, "RO", "9999-12-31T00:00:00Z", utcnow()))
+    taken = {r[0] for r in conn.execute("SELECT alias FROM accounts")}
+    base = sync._slug(st.name or st.bank)
+    alias, n = base, 2
+    while alias in taken:
+        alias, n = f"{base}_{n}", n + 1
+    acc = conn.execute(
+        "INSERT INTO accounts(uid, session_id, institution, alias, currency, cash_account_type, identity_hash, own_ibans,"
+        " backfilled_at, display_name, source) VALUES (?,?,?,?,?,?,?,?,?,?,'statement')",
+        (session, session, st.bank, alias, st.currency, "VOUCHER", ident, "[]", utcnow(), st.name)).lastrowid
+    return {"id": acc, "alias": alias, "name": st.name or alias}
 
 
 
@@ -117,6 +139,8 @@ def store_statement(conn: sqlite3.Connection, st: Statement) -> dict:
 def store_account_statement(conn: sqlite3.Connection, st: AccountStatement) -> dict:
     """Adds the payments of a current account statement that the account does not have yet. A payment the sync
     already fetched (same amount, within two days) is left alone; the sync later replaces what is added here."""
+    if st.standalone:
+        return _store_standalone(conn, st)
     acc = _find_account(conn, st)
     with transaction(conn):
         lo = (date.fromisoformat(st.period_start) - timedelta(days=2)).isoformat()
@@ -146,6 +170,31 @@ def store_account_statement(conn: sqlite3.Connection, st: AccountStatement) -> d
             digest = hashlib.sha256(json.dumps([st.iban or st.alias, *basis, seen[basis]]).encode()).hexdigest()[:24]
             txs.append(_account_tx(ln, f"stmt-{digest}", st.currency))
         new = sync._store_transactions(conn, acc["id"], txs, prune_pending=False)
+    return {"kind": "account", "account": acc["name"], "period_start": st.period_start, "period_end": st.period_end,
+            "lines": len(st.lines), "new": new, "already_had": len(st.lines) - new, "warnings": st.warnings}
+
+
+def _store_standalone(conn: sqlite3.Connection, st: AccountStatement) -> dict:
+    """Every line of the statement is kept: the card has no other source, so a line that looks like another
+    (two equal lunches on neighbouring days) is a real payment. Importing an overlapping report again adds only
+    what is new; identical lines on one day are told apart by their order."""
+    with transaction(conn):
+        acc = _standalone_account(conn, st)
+        seen: dict[tuple, int] = {}
+        txs = []
+        for ln in st.lines:
+            basis = (ln.date, ln.amount_minor, ln.text)
+            seen[basis] = seen.get(basis, 0) + 1
+            digest = hashlib.sha256(json.dumps([st.holder, *basis, seen[basis]]).encode()).hexdigest()[:24]
+            txs.append(_account_tx(ln, f"stmt-{digest}", st.currency))
+        new = sync._store_transactions(conn, acc["id"], txs, prune_pending=False)
+        if st.end_minor is not None:
+            # The newest report's closing balance is the card's balance.
+            stamp = f"{st.period_end}T23:59:59+00:00"
+            conn.execute("DELETE FROM balance_snapshots WHERE account_id=? AND fetched_at=? AND balance_type='STMT'",
+                         (acc["id"], stamp))
+            conn.execute("INSERT INTO balance_snapshots(account_id, fetched_at, balance_type, amount_minor, currency)"
+                         " VALUES (?,?,?,?,?)", (acc["id"], stamp, "STMT", st.end_minor, st.currency))
     return {"kind": "account", "account": acc["name"], "period_start": st.period_start, "period_end": st.period_end,
             "lines": len(st.lines), "new": new, "already_had": len(st.lines) - new, "warnings": st.warnings}
 

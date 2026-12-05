@@ -148,3 +148,15 @@ def test_brd_account_statement_types_have_their_own_categories(rules):
     assert pick("Com Util ATM alte BC inter.sold") == ("fees", None)
     assert pick("Transfer credit- Alim. conventie", debit=False) == ("income", "salary")
     assert pick("Transfer credit- Alim. conventie", debit=True) is None      # only the credit side is payroll
+
+
+def test_brd_blocked_card_payment_is_money_out_in_the_account_currency():
+    # BRD's shape for a payment it has blocked: a pending credit, currency "XXX", the account itself as creditor.
+    tx = {"status": "PDNG", "credit_debit_indicator": "CRDT", "transaction_amount": {"amount": "1850", "currency": "XXX"},
+          "creditor_account": {"iban": "RO49AAAA1B31007593840000", "other": None}, "creditor": None, "debtor": None,
+          "remittance_information": ["CORNER SHOP SRL~~BUCURESTI~123456       642"], "value_date": "2026-12-04",
+          "booking_date": None, "entry_reference": None, "transaction_id": None}
+    n = normalize(tx, "BRD", "RON")
+    assert (n.amount_minor, n.currency, n.status, n.booking_date) == (-185000, "RON", "PDNG", "2026-12-04")
+    assert n.counterparty_name == "CORNER SHOP SRL" and not n.counterparty_has_account
+    assert normalize(tx, "Revolut", "RON").amount_minor == 185000      # only BRD's layout is read this way

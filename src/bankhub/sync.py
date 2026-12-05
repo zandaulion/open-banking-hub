@@ -104,12 +104,12 @@ def requests_last_24h(conn: sqlite3.Connection, account_id: int) -> int:
 
 def _store_transactions(conn: sqlite3.Connection, account_id: int, txs: list[dict],
                         prune_pending: bool = True) -> int:
-    institution = conn.execute("SELECT institution FROM accounts WHERE id=?", (account_id,)).fetchone()[0]
+    institution, currency = conn.execute("SELECT institution, currency FROM accounts WHERE id=?", (account_id,)).fetchone()
     new = 0
     now = utcnow()
     seen: set[int] = set()
     for tx in txs:
-        n = normalize(tx, institution)
+        n = normalize(tx, institution, currency)
         if not n.booking_date:
             continue
         exists = conn.execute("SELECT 1 FROM transactions_raw WHERE account_id=? AND dedup_key=?",
@@ -385,14 +385,14 @@ def expire_consents(conn: sqlite3.Connection) -> None:
 def renormalize(conn: sqlite3.Connection) -> int:
     """Re-derives the canonical fields of every stored transaction from its payload (after parser changes).
     Keys are left alone, so overrides and transfer decisions stay attached."""
-    rows = conn.execute("""SELECT t.id, t.payload, a.institution FROM transactions_raw t
+    rows = conn.execute("""SELECT t.id, t.payload, a.institution, a.currency FROM transactions_raw t
                            JOIN accounts a ON a.id = t.account_id""").fetchall()
     with transaction(conn):
-        for raw_id, payload, institution in rows:
-            n = normalize(json.loads(payload), institution)
+        for raw_id, payload, institution, currency in rows:
+            n = normalize(json.loads(payload), institution, currency)
             conn.execute(
                 """UPDATE transactions_raw SET counterparty_name=?, counterparty_iban=?, counterparty_has_account=?,
-                       remittance=?, bank_code=? WHERE id=?""",
+                       remittance=?, bank_code=?, amount_minor=?, currency=? WHERE id=?""",
                 (n.counterparty_name, n.counterparty_iban, int(n.counterparty_has_account), n.remittance,
-                 n.bank_code, raw_id))
+                 n.bank_code, n.amount_minor, n.currency, raw_id))
     return len(rows)

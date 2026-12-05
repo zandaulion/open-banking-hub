@@ -93,20 +93,36 @@ def _brd(tx: dict, is_debit: bool) -> tuple[str | None, str | None, bool, str | 
     return party, iban, bool(iban), description, kind
 
 
-def normalize(tx: dict, institution: str | None = None) -> NormalizedTx:
+def _brd_blocked(tx: dict) -> bool:
+    """BRD sends a card payment it has blocked but not settled as a pending credit with currency "XXX" (no
+    currency), the account itself as creditor, and the text "SHOP~~CITY~...". It is money out: BRD's own
+    available balance is lower than the booked one by exactly these amounts."""
+    return tx.get("status") == "PDNG" and (tx.get("transaction_amount") or {}).get("currency") == "XXX"
+
+
+def normalize(tx: dict, institution: str | None = None, account_currency: str | None = None) -> NormalizedTx:
     amount = tx["transaction_amount"]
     is_debit = tx.get("credit_debit_indicator") == "DBIT"
     minor = abs(to_minor(amount["amount"]))
+    currency = amount["currency"]
     remittance = " | ".join(r for r in (tx.get("remittance_information") or []) if r) or None
     code = (tx.get("bank_transaction_code") or {})
     bank_code = code.get("description") or code.get("code") or None
-    brd = _brd(tx, is_debit) if institution == "BRD" else None
+    blocked = institution == "BRD" and _brd_blocked(tx)
+    if blocked:
+        is_debit, currency = True, account_currency or "RON"
+    brd = _brd(tx, is_debit) if institution == "BRD" and not blocked else None
     # A line added from a statement names its counterparty itself; ING's description layout is the API's.
     from_statement = (tx.get("entry_reference") or "").startswith("stmt-")
     if institution == "ING" and not from_statement:
         name, iban, has_account, remittance = _ing(tx, is_debit, ", ".join(tx.get("remittance_information") or []))
     elif brd:
         name, iban, has_account, remittance, bank_code = brd   # BRD's code field holds only a BIC
+    elif blocked:
+        fields = [f.strip() for f in (remittance or "").split("~")]
+        name, iban, has_account = (fields[0] or None), None, False
+        remittance = " · ".join(f for f in fields if f) or None
+        bank_code = "Blocked card payment"
     else:
         # The counterparty is whoever is on the other side of the money flow.
         name, iban, has_account = _party(tx, "creditor" if is_debit else "debtor")
@@ -127,7 +143,7 @@ def normalize(tx: dict, institution: str | None = None) -> NormalizedTx:
         booking_date=booking,
         value_date=tx.get("value_date"),
         amount_minor=-minor if is_debit else minor,
-        currency=amount["currency"],
+        currency=currency,
         counterparty_name=name,
         counterparty_iban=iban,
         counterparty_has_account=has_account,

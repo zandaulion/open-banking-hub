@@ -156,6 +156,7 @@ class AlertSettings(BaseModel):
     weekly: bool | None = None
     weekly_day: int | None = None
     weekly_hour: int | None = None
+    show_pending: bool | None = None
 
 
 class AccountName(BaseModel):
@@ -215,6 +216,7 @@ def create_app(cfg: WebConfig) -> FastAPI:
     auth = AuthStore(cfg.core.data_dir / "web.db")
     alerts = Alerts(cfg.core.data_dir / "web.db", cfg.core.data_dir)
     assistant = mcp_auth.Store(cfg.core.data_dir / "web.db")
+    data.show_pending(alerts.settings()["show_pending"])
     if cfg.background:
         def weekly_loop():
             # Checks every five minutes whether the weekly summary is due; sending is logged, so it goes once.
@@ -351,7 +353,9 @@ def create_app(cfg: WebConfig) -> FastAPI:
 
     @app.post("/api/alerts/settings")
     def alerts_settings(body: AlertSettings, dev: dict = Depends(device)):
-        return alerts.save_settings({k: v for k, v in body.model_dump().items() if v is not None})
+        saved = alerts.save_settings({k: v for k, v in body.model_dump().items() if v is not None})
+        data.show_pending(saved["show_pending"])
+        return saved
 
     @app.post("/api/push/subscribe")
     def push_subscribe(body: PushSubscription, dev: dict = Depends(device)):

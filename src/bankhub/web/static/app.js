@@ -563,7 +563,7 @@ async function renderMonth(params) {
     h('p', { class: 'eyebrow' }, 'Spent'),
     h('div', { class: 'hero num' }, nf0.format(d.spent_ron), h('small', {}, 'RON')),
     h('div', { class: 'delta' }, deltaSpan(pctChange(d.spent_ron, compareTo)), ` ${compareText} (${ron(compareTo)})`),
-    d.pending_ron >= 1 ? h('p', { class: 'faint pending-note' }, `Includes ${ron(d.pending_ron)} pending at the bank`) : '',
+    d.pending_ron >= 1 ? h('p', { class: 'faint pending-note' }, `Includes ${ron(d.pending_ron)} blocked, not yet settled by the bank`) : '',
     h('div', { class: 'tiles' },
       h('button', { class: 'tile tile-link', onclick: () => go('tx', { m, kind: 'income' }) }, h('div', { class: 'label' }, 'Income ›'), h('div', { class: 'value num' }, nf0.format(d.income_ron))),
       h('div', { class: 'tile' }, h('div', { class: 'label' }, over && hasIncome ? 'Over income by' : 'Left'),
@@ -668,7 +668,7 @@ async function renderMonth(params) {
       `⚠ ${r.problems[0]}${r.problems.length > 1 ? ` (and ${r.problems.length - 1} more)` : ''} · Settings`));
   }).catch(() => {});
   view.replaceChildren(weekCard, hero, oneOffs, trend, cats, people, payees,
-    h('p', { class: 'faint center-text m-foot' }, `Pending payments included · newest ${d.newest_transaction || '—'}`));
+    h('p', { class: 'faint center-text m-foot' }, `${d.pending_shown === false ? 'Blocked payments hidden' : 'Blocked payments included'} · newest ${d.newest_transaction || '—'}`));
 }
 
 function weekSummaryCard(w) {
@@ -1086,6 +1086,24 @@ function b64ToBytes(b64) {
   const s = atob((b64 + '='.repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/'));
   return Uint8Array.from(s, (c) => c.charCodeAt(0));
 }
+function blockedCard() {
+  const input = h('input', { type: 'checkbox', disabled: true });
+  const msg = h('p', { class: 'muted', role: 'status', style: 'margin:4px 0 0' });
+  api('alerts').then((st) => { input.checked = st.settings.show_pending !== false; input.disabled = !!state.offline; }).catch((e) => { msg.textContent = e.message; });
+  input.addEventListener('change', async () => {
+    input.disabled = true;
+    try {
+      await api('alerts/settings', { method: 'POST', body: { show_pending: input.checked } });
+      msg.textContent = input.checked ? 'Blocked payments are shown and counted.' : 'Blocked payments are hidden until the bank settles them.';
+    } catch (e) { msg.textContent = e.message; input.checked = !input.checked; }
+    input.disabled = false;
+  });
+  return h('section', { class: 'card' }, h('h2', {}, 'Blocked payments'),
+    h('p', { class: 'faint', style: 'margin:-4px 0 6px;font-size:13px' },
+      'Card payments the bank has authorised but not settled yet (blocked amounts). Shown, they count in Month and the weekly summary straight away and are marked "pending" in Activity; hidden, they appear once the bank settles them. Revolut and BRD send them; ING does not.'),
+    h('label', { class: 'toggle' }, input, 'Show blocked payments'), msg);
+}
+
 function assistantCard() {
   const card = h('section', { class: 'card' }, h('h2', {}, 'AI assistant'), h('p', { class: 'muted' }, 'Loading…'));
   const when = (t) => new Date(t * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -1705,7 +1723,7 @@ async function renderSettings(params) {
   const about = h('section', { class: 'card' }, h('h2', {}, 'About'),
     h('p', { class: 'muted', style: 'margin:0' }, `Bank Hub ${d.version}. Updates install themselves the next time the app is opened.`),
     h('p', { class: 'faint', style: 'margin:6px 0 0;font-size:13px' }, 'Read-only: it can see your accounts, never move money.'));
-  const columns = [[banks, healthCard(d.health), link], [statementCard, groupsCard, categories], [alertsCard(), assistantCard(), yourData, about]];
+  const columns = [[banks, healthCard(d.health), link], [statementCard, groupsCard, categories, blockedCard()], [alertsCard(), assistantCard(), yourData, about]];
   view.replaceChildren(...(wide.matches ? columns.map((c) => h('div', { class: 'col' }, ...c)) : columns.flat()));
 }
 

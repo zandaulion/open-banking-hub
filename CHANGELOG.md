@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Settings → Blocked payments: choose whether payments the bank has authorised but not settled yet are shown
+  and counted (the default) or hidden until they settle, in Month, Activity, the charts and the weekly summary.
+  Revolut and BRD send them; ING does not.
+
 ## 0.7.0 (2026-12-04)
 
 - A new category or subcategory typed with diacritics keeps its letters as plain ones ("întreținere" becomes

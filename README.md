@@ -168,8 +168,8 @@ From the terminal instead: `uv run bankhub auth start <bank>`, then
 ## Using it
 
 - **Month**: spending so far vs the same days of last month, income and what is left, categories,
-  top payees, one-offs, and a scrollable chart of every month. Pending card payments count as soon as they
-  arrive (it says how much is still pending); tap Income or Other money in for the list. At the top, the
+  top payees, one-offs, and a scrollable chart of every month. Blocked (pending) card payments count as soon as
+  they arrive (it says how much is still blocked; Settings can hide them until they settle); tap Income or Other money in for the list. At the top, the
   weekly summary: last week against your usual week, what is worth a look and what is due.
 - **Recurring**: subscriptions and bills with month-over-month change, what is still due this
   month, and regular income.

@@ -8,7 +8,8 @@ import sqlite3
 from datetime import date, datetime, timedelta
 from statistics import median
 
-from .data import BOOKED, PAYEE, SPENT
+from . import data
+from .data import PAYEE, SPENT
 
 WEEKS_FOR_USUAL = 8
 
@@ -26,7 +27,7 @@ SYNCED = "c.account_alias NOT IN (SELECT alias FROM accounts WHERE source = 'sta
 
 def _spent(conn, start: date, end: date, extra: str = "", args: tuple = ()) -> float:
     r = conn.execute(f"""SELECT -coalesce(sum(c.amount_ron), 0) FROM transactions_clean c
-                         WHERE {BOOKED} AND {SPENT} AND {SYNCED} AND c.booking_date BETWEEN ? AND ? {extra}""",
+                         WHERE {data.BOOKED} AND {SPENT} AND {SYNCED} AND c.booking_date BETWEEN ? AND ? {extra}""",
                      (start.isoformat(), end.isoformat(), *args)).fetchone()[0]
     return round(r or 0.0, 2)
 
@@ -53,7 +54,7 @@ def summary(conn: sqlite3.Connection, sent_on: date) -> dict:
 
     # Categories well above their usual week.
     rows = conn.execute(f"""SELECT c.category, c.booking_date, c.amount_ron FROM transactions_clean c
-                            WHERE {BOOKED} AND {SPENT} AND {SYNCED} AND c.is_recurring = 0 AND c.booking_date BETWEEN ? AND ?""",
+                            WHERE {data.BOOKED} AND {SPENT} AND {SYNCED} AND c.is_recurring = 0 AND c.booking_date BETWEEN ? AND ?""",
                         (weeks[-1][0].isoformat(), end.isoformat())).fetchall()
     by_cat: dict[str, list[float]] = {}
     for cat, day, amount in rows:
@@ -85,7 +86,7 @@ def _incomplete(conn, start: date, end: date) -> list[dict]:
             f"""SELECT a.alias, coalesce(a.display_name, a.alias) AS name, max(c.booking_date) AS newest,
                       sum(c.booking_date BETWEEN ? AND ?) AS before
                FROM accounts a JOIN transactions_clean c ON c.account_alias = a.alias
-               WHERE a.source = 'bank' AND a.active = 1 AND a.group_id IS NULL AND {BOOKED}
+               WHERE a.source = 'bank' AND a.active = 1 AND a.group_id IS NULL AND {data.BOOKED}
                GROUP BY a.id""", ((start - timedelta(days=56)).isoformat(), (start - timedelta(days=1)).isoformat())):
         if r["before"] >= 16 and r["newest"] < (end - timedelta(days=3)).isoformat():
             out.append({"account": r["name"], "newest": r["newest"]})
@@ -96,13 +97,13 @@ def _worth_a_look(conn, start: date, end: date) -> list[dict]:
     week = [dict(r) for r in conn.execute(
         f"""SELECT c.id, c.booking_date, c.amount_ron, {PAYEE} AS payee, c.counterparty_type
             FROM transactions_clean c JOIN transactions_raw t ON t.id = c.id
-            WHERE {BOOKED} AND c.kind = 'spending' AND {SYNCED} AND c.booking_date BETWEEN ? AND ?
+            WHERE {data.BOOKED} AND c.kind = 'spending' AND {SYNCED} AND c.booking_date BETWEEN ? AND ?
             ORDER BY c.booking_date""", (start.isoformat(), end.isoformat()))]
     out, seen = [], set()
     for p in week:
         before = [r[0] for r in conn.execute(
             f"""SELECT -c.amount_ron FROM transactions_clean c JOIN transactions_raw t ON t.id = c.id
-                WHERE {BOOKED} AND c.kind = 'spending' AND {PAYEE} = ? AND c.booking_date < ?
+                WHERE {data.BOOKED} AND c.kind = 'spending' AND {PAYEE} = ? AND c.booking_date < ?
                       AND c.booking_date >= ?""",
             (p["payee"], start.isoformat(), (start - timedelta(days=183)).isoformat()))]
         amount = -p["amount_ron"]

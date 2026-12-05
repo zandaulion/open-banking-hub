@@ -19,11 +19,20 @@ from ..recurring import group_key
 PAYEE = """CASE WHEN c.counterparty_type = 'merchant' THEN c.merchant
                 WHEN c.is_internal_transfer = 1 THEN 'Own account'
                 ELSE coalesce(nullif(t.counterparty_name, ''), nullif(t.remittance, ''), c.merchant) END"""
-# Pending payments (card payments the bank has not settled yet) count as soon as they arrive, so the
-# app is up to date the same day; the bank keeps the same entry when it settles them. Month says how
-# much is still pending. The MCP tools keep their own include_pending switch.
-BOOKED = "c.status IN ('booked', 'pending')"
+# Blocked (pending) payments, card payments the bank has not settled yet, count as soon as they arrive,
+# so the app is up to date the same day; the bank keeps the same entry when it settles them. Month says
+# how much is still pending. The owner can turn this off in Settings ("Show blocked payments"); the
+# setting is the app's, so it applies to every query at once. The MCP tools keep their own switch.
+WITH_PENDING = "c.status IN ('booked', 'pending')"
+BOOKED_ONLY = "c.status = 'booked'"
+BOOKED = WITH_PENDING
 BASE = f"{BOOKED} AND c.is_internal_transfer = 0"
+
+
+def show_pending(on: bool) -> None:
+    global BOOKED, BASE
+    BOOKED = WITH_PENDING if on else BOOKED_ONLY
+    BASE = f"{BOOKED} AND c.is_internal_transfer = 0"
 SPENT = "c.kind IN ('spending', 'refund')"     # refunds are positive: they net against their category
 
 
@@ -118,7 +127,7 @@ def overview(conn: sqlite3.Connection, month: str) -> dict:
         " SELECT 1 FROM transactions_clean WHERE kind = 'income' AND subcategory = 'salary' LIMIT 1").fetchone() is not None
     return {"month": month, **now, "has_regular_income": has_regular_income, "outflow_ron": now["spent_ron"], "previous": {"month": prev, **before},
             "to_date": to_date, "categories": cats, "groups": group_month(conn, start, end), "payees": payees, "one_offs": one_offs, "trend": trend,
-            "internal_excluded": {"n": excluded[0], "volume_ron": excluded[1] or 0.0},
+            "internal_excluded": {"n": excluded[0], "volume_ron": excluded[1] or 0.0}, "pending_shown": BOOKED == WITH_PENDING,
             "newest_transaction": newest}
 
 
@@ -160,6 +169,7 @@ def transactions(conn: sqlite3.Connection, *, month: str | None = None, category
         args.append(kind)
     if not include_internal:
         where.append("c.is_internal_transfer = 0")
+    where.append(BOOKED)
     amount = amount_filter(q) if q else None
     if amount:
         where.append(amount[0])

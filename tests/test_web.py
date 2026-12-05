@@ -408,3 +408,20 @@ def test_pending_payments_count_in_the_month_and_are_shown_apart(cfg, conn, rule
     d = _device(cfg).get(f"/api/overview?month={today:%Y-%m}").json()
     assert d["pending_ron"] == 30.0
     assert d["spent_ron"] == 275.2       # 45.20 and 200 booked, plus 30 pending
+
+
+def test_blocked_payments_can_be_hidden_everywhere_from_settings(cfg, conn, rules):
+    today = date.today()
+    store(conn, "rev-ron", [tx("30", today.strftime("%Y-%m-04"), name="Lidl", status="PDNG")])
+    ledger.rebuild(conn, rules)
+    app = _device(cfg)
+    month = f"/api/overview?month={today:%Y-%m}"
+    assert app.get(month).json()["pending_ron"] == 30.0 and app.get("/api/transactions").json()["total"] == 3
+    assert app.post("/api/alerts/settings", json={"show_pending": False}, headers=H).json()["show_pending"] is False
+    d = app.get(month).json()
+    assert (d["pending_ron"], d["spent_ron"], d["pending_shown"]) == (0, 245.2, False)
+    assert app.get("/api/transactions").json()["total"] == 2
+    # The setting is kept: a restarted app starts with it.
+    assert _device(cfg).get(month).json()["pending_shown"] is False
+    app.post("/api/alerts/settings", json={"show_pending": True}, headers=H)
+    assert app.get(month).json()["spent_ron"] == 275.2

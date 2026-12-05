@@ -25,6 +25,7 @@ rules. These are the banks Bank Hub was built against, and what it does about ea
 - **Moves to other pockets** (`To RON …`, `Exchanged to EUR`, savings) and **card top-ups from
   another bank** (`Top-Up by *1234`) count as your own transfers.
 - **No category codes.** Categories come from the payee name and description.
+- **Blocked card payments** arrive as pending payments and are replaced when they settle.
 
 ## ING Romania
 
@@ -36,6 +37,7 @@ rules. These are the banks Bank Hub was built against, and what it does about ea
 - **It sends a useful transaction type** ("POS purchase", "Credit Repayment", "Life insurance
   premium (credits)", "Deposit creation" …). Bank Hub uses it for loans, insurance, fees,
   interest and cash, and treats term deposits as moves between your own accounts.
+- **No blocked payments.** ING sends a card payment only once it has settled, and a single balance.
 
 ## BRD
 
@@ -63,6 +65,11 @@ rules. These are the banks Bank Hub was built against, and what it does about ea
   as the payee.
 - **Card payments to Revolut** (`REVOLUT**1234* VILNIUS`) count as transfers between your own
   accounts.
+- **Blocked card payments** come as pending *credits* in currency `XXX` (no currency), with the account
+  itself as creditor and the text `SHOP~~CITY~…`. Bank Hub reads them as money out in the account's
+  currency, with the shop as payee; BRD's available balance is lower than the booked one by exactly these.
+- **Each balance comes twice on an account with an overdraft:** once on its own, once plus the overdraft.
+  Bank Hub uses the first and shows the overdraft limit apart; it is never counted as yours.
 
 ## Statements
 

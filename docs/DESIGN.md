@@ -29,7 +29,8 @@ flowchart LR
 
 1. **Sync** fetches balances and transactions per account. On the first sync after a consent it
    asks for the longest history available. Afterwards it fetches the last few days, with an
-   overlap to catch late bookings. Pending card payments are replaced once they settle. A daily
+   overlap to catch late bookings. Pending (blocked) card payments count as soon as they arrive, unless
+   the owner hides them in Settings, and are replaced once they settle. A daily
    request budget per account stays within PSD2 limits. Banks that truncate long lists are
    fetched in date windows (see [BANKS.md](BANKS.md)).
 2. **Normalize** turns each bank's payload into canonical fields: signed amount in minor units,

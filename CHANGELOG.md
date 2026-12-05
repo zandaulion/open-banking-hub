@@ -2,10 +2,11 @@
 
 ## Unreleased
 
+## 0.7.1 (2026-12-05)
+
 - BRD blocked card payments were read as money in with no currency, so they counted as nothing. BRD sends
   them as pending credits in currency "XXX" with the text "SHOP~~CITY~..."; they are now money out, in the
   account's currency, with the shop as payee. `bankhub renormalize` now also re-reads amounts and currencies.
-
 - Settings → Blocked payments: choose whether payments the bank has authorised but not settled yet are shown
   and counted (the default) or hidden until they settle, in Month, Activity, the charts and the weekly summary.
   Revolut and BRD send them; ING does not.

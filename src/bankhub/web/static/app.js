@@ -24,6 +24,7 @@ function s(tag, attrs = {}) {
   return el;
 }
 const nf0 = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
+const nf1 = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 1 });
 const nf2 = new Intl.NumberFormat('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const ron = (v, dec = 0) => `${(dec ? nf2 : nf0).format(v || 0)} RON`;
 const money = (v, cur) => `${nf2.format(v)} ${cur}`;
@@ -208,12 +209,19 @@ function barPath(x, y, w, hgt, r) {
   r = Math.min(r, w / 2, hgt);
   return `M${x},${y + hgt}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + hgt}Z`;
 }
+// A bar that hangs down from the zero line, rounded at its bottom end.
+function barDown(x, y, w, hgt, r) {
+  if (hgt <= 0) return '';
+  r = Math.min(r, w / 2, hgt);
+  const b = y + hgt;
+  return `M${x},${y}V${b - r}Q${x},${b} ${x + r},${b}H${x + w - r}Q${x + w},${b} ${x + w},${b - r}V${y}Z`;
+}
 // Scrollable history: `visible` columns fill the card, older months are reached by scrolling left.
 // The chart keeps its scroll position across re-renders; selecting a month never moves it, unless
 // the selected month would otherwise be off-screen (then it scrolls just enough to show it).
 function scrollChart(points, { id, visible = 14, height = 150, onTap, label = 'Chart', allAccent = false,
-                                maxOf = (p) => p.value, draw = null, labelOf = null, dimOthers = true, band = true, defs = null,
-                                fitPx = null } = {}) {
+                                maxOf = (p) => p.value, minOf = null, draw = null, labelOf = null, dimOthers = true, band = true, defs = null,
+                                fitPx = null, ticks = false } = {}) {
   // `fitPx`: the width the chart will have on screen (wide layouts). Columns are sized to it, so text and
   // bars keep their size instead of the whole drawing being scaled up; months beyond what fits scroll.
   const n = points.length;
@@ -222,17 +230,29 @@ function scrollChart(points, { id, visible = 14, height = 150, onTap, label = 'C
   const STEP = fitPx ? fitPx / visible : 24, top = labelOf ? 32 : 18, bottom = 20, gap = 2, H = height + (labelOf ? 14 : 0);
   const cols = Math.max(n, visible), W = cols * STEP;
   const max = Math.max(1, ...points.map(maxOf));
+  // `minOf`: how far a point goes below zero; the zero line moves up to make room, on the same scale.
+  const low = minOf ? Math.max(0, ...points.map(minOf)) : 0;
+  const unit = (H - top - bottom) / (max + low), base = H - bottom - low * unit;
   const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart', role: 'img', 'aria-label': label });
   svg.style.width = `${(cols / visible) * 100}%`;
   if (defs) svg.append(...defs());
+  // `ticks`: gridlines at round values behind the bars, labelled on a y-axis that stays put while the chart scrolls.
+  const tickVals = [];
+  if (ticks) {
+    // About one gridline every 28 px of plot, at the round step (1, 2, 2.5 or 5 times a power of ten) closest to that.
+    const want = Math.max(3, (H - top - bottom) / 28), raw = (max + low) / want, mag = 10 ** Math.floor(Math.log10(raw));
+    const step = [1, 2, 2.5, 5, 10].map((f) => f * mag).reduce((a, b) => (Math.abs((max + low) / b - want) < Math.abs((max + low) / a - want) ? b : a));
+    for (let v = -Math.floor(low / step) * step; v <= max + 1e-6; v += step) tickVals.push(Math.round(v));
+    tickVals.forEach((v) => { if (v) svg.append(s('line', { x1: 0, x2: W, y1: base - v * unit, y2: base - v * unit, class: 'grid' })); });
+  }
   const offset = cols - n;   // fewer months than columns: keep them on the right, like the full chart
   const hasSelection = dimOthers && points.some((p) => p.on);
   points.forEach((p, k) => {
     const i = k + offset, x = i * STEP + gap / 2, bw = STEP - gap;
     // Everything but the selected month is dimmed, so the selection reads at a glance.
     const g = s('g', { class: hasSelection && !p.on ? 'dim' : '' });
-    const hgt = (p.value / max) * (H - top - bottom);
-    const y = H - bottom - hgt;
+    const hgt = p.value * unit;
+    const y = base - hgt;
     if (p.month && (p.month.endsWith('-01') || k === 0)) {
       if (k > 0) svg.append(s('line', { x1: i * STEP, x2: i * STEP, y1: 4, y2: H - bottom, class: 'sep' }));
       const yr = s('text', { x: i * STEP + 3, y: 12, class: 'yr' });
@@ -242,14 +262,14 @@ function scrollChart(points, { id, visible = 14, height = 150, onTap, label = 'C
     if (p.on && band) svg.append(s('rect', { x: i * STEP, y: top - 6, width: STEP, height: H - top - bottom + 6, rx: 4, class: 'colsel' }));
     svg.append(g);
     if (draw) {
-      draw(g, p, { x, bw, base: H - bottom, scale: (v) => (v / max) * (H - top - bottom) });
+      draw(g, p, { x, bw, base, scale: (v) => v * unit });
     } else {
       const cls = ['bar', (p.on || allAccent) ? 'on' : '', p.partial ? 'partial' : ''].filter(Boolean).join(' ');
       g.append(s('path', { d: barPath(x, y, bw, Math.max(hgt, p.partial ? 1 : 0), 4), class: cls }));
     }
     if (labelOf && labelOf(p)) {
       const last = k === n - 1;   // keep the rightmost label inside the chart
-      const t = s('text', { x: last ? x + bw : x + bw / 2, y: Math.max(top - 4, H - bottom - (maxOf(p) / max) * (H - top - bottom) - 4), 'text-anchor': last ? 'end' : 'middle', class: 'mark' });
+      const t = s('text', { x: last ? x + bw : x + bw / 2, y: Math.max(top - 4, base - maxOf(p) * unit - 4), 'text-anchor': last ? 'end' : 'middle', class: 'mark' });
       t.textContent = labelOf(p);
       g.append(t);
     }
@@ -266,12 +286,14 @@ function scrollChart(points, { id, visible = 14, height = 150, onTap, label = 'C
     hit.addEventListener('click', (e) => { show(e); if (onTap) onTap(p, k); });
     svg.append(hit);
   });
-  svg.append(s('line', { x1: 0, x2: W, y1: H - bottom + 0.5, y2: H - bottom + 0.5, class: 'base' }));
+  svg.append(s('line', { x1: 0, x2: W, y1: base + 0.5, y2: base + 0.5, class: 'base' }));
   const box = h('div', { class: 'scroller' }, svg);
   // Which year the left edge is in, whatever has been scrolled into view.
   const pin = h('div', { class: 'year-pin', 'aria-hidden': 'true' });
+  // Room on the left for a y-axis is padding, not part of any month.
+  const padOf = () => parseFloat(getComputedStyle(box).paddingLeft) || 0;
   const updatePin = () => {
-    const col = box.scrollWidth / cols;
+    const col = (box.scrollWidth - padOf()) / cols;
     const k = Math.min(n - 1, Math.max(0, Math.floor((box.scrollLeft + 2) / col) - offset));
     pin.textContent = points[k]?.month?.slice(0, 4) || '';
   };
@@ -286,15 +308,25 @@ function scrollChart(points, { id, visible = 14, height = 150, onTap, label = 'C
     box.scrollLeft = state.scroll[id] ?? box.scrollWidth;
     const sel = points.findIndex((p) => p.on);
     if (sel >= 0) {
-      const col = box.scrollWidth / cols, x0 = (sel + offset) * col, x1 = x0 + col;
-      if (x0 < box.scrollLeft) box.scrollLeft = x0;
+      const col = (box.scrollWidth - padOf()) / cols, x0 = (sel + offset) * col + padOf(), x1 = x0 + col;
+      if (x0 - padOf() < box.scrollLeft) box.scrollLeft = x0 - padOf();
       else if (x1 > box.scrollLeft + box.clientWidth) box.scrollLeft = x1 - box.clientWidth;
     }
     state.scroll[id] = box.scrollLeft;
     updatePin();
   };
   requestAnimationFrame(() => place());
-  return h('div', { class: 'chart-wrap' }, pin, box);
+  if (!ticks) return h('div', { class: 'chart-wrap' }, pin, box);
+  const tickLabel = (v) => (Math.abs(v) >= 1000 ? `${nf1.format(v / 1000)}k` : nf0.format(v));
+  const axis = h('div', { class: 'y-axis', 'aria-hidden': 'true' }, tickVals.map((v) => h('span', { class: v ? '' : 'zero' }, tickLabel(v))));
+  // The drawing scales with its width, so the labels are placed from its height on screen.
+  const placeAxis = () => {
+    const k = svg.getBoundingClientRect().height / H;
+    if (!k) return;
+    [...axis.children].forEach((el, i) => { el.style.top = `${(base - tickVals[i] * unit) * k}px`; });
+  };
+  new ResizeObserver(placeAxis).observe(box);
+  return h('div', { class: 'chart-wrap has-axis' }, pin, axis, box);
 }
 function sparkline(values, { height = 26 } = {}) {
   const W = 340, n = values.length, max = Math.max(1, ...values.map((v) => v.value));
@@ -550,6 +582,17 @@ route();
 }
 
 // ---------------------------------------------------------------- month
+// The month in progress: what it has committed but not shown yet, so "Left" is not read as free money.
+function stillToCome(c, left) {
+  if (!c || c.total_ron < 1) return '';
+  const parts = [];
+  if (c.bills_ron >= 1) parts.push(`${ron(c.bills_ron)} of regular payments still due (${c.bills.map((b) => b.merchant || pretty(b.category)).join(', ')})`);
+  for (const card of c.cards) parts.push(`about ${ron(card.estimate_ron)} on the ${card.account} since ${dayLabel(card.since)}, estimated: those purchases arrive with the next statement`);
+  return h('div', { class: 'still-to-come' },
+    h('p', {}, h('strong', {}, `Still to come: about ${ron(c.total_ron)}`),
+      left === null ? '' : ` · left after that ${left - c.total_ron < 0 ? '▲ over by ' : ''}${ron(Math.abs(left - c.total_ron))}`),
+    h('p', { class: 'faint' }, parts.join('; ') + '.'));
+}
 async function renderMonth(params) {
   if (params.get('m')) state.month = params.get('m');
   const m = state.month;
@@ -590,6 +633,7 @@ async function renderMonth(params) {
       h('div', { class: 'tile' }, h('div', { class: 'label' }, over && hasIncome ? 'Over income by' : 'Left'),
         h('div', { class: `value num ${over && hasIncome ? 'up' : ''}` }, hasIncome ? `${over ? '▲ ' : ''}${nf0.format(Math.abs(d.left_ron))}` : '—')),
       h('button', { class: 'tile tile-link', onclick: () => go('tx', { m, kind: 'other_in' }) }, h('div', { class: 'label' }, 'Other money in ›'), h('div', { class: 'value num' }, nf0.format(d.other_in_ron)))),
+    stillToCome(d.still_to_come, hasIncome ? d.left_ron : null),
     hasIncome ? '' : h('p', { class: 'faint', style: 'margin:10px 0 0;font-size:13px' }, 'Income shows once the account your salary arrives in is linked.'));
 
   const oneOffs = d.one_offs.length ? h('section', { class: 'card m-oneoffs' },
@@ -602,10 +646,17 @@ async function renderMonth(params) {
         h('div', { class: 'row-sub' }, h('span', {}, [pretty(o.category), o.subcategory && pretty(o.subcategory)].filter(Boolean).join(' · ')), h('span', {}, dayLabel(o.booking_date)))))))) : '';
 
   const k = (v) => (v >= 1000 ? `${Math.round(v / 1000)}k` : nf0.format(v));
+  const owedOf = (t) => (t.owed ? t.owed.owed_ron : 0);
+  const hasOwed = d.trend.some((t) => owedOf(t) >= 1);
+  const hasCommitted = d.trend.some((t) => t.committed_ron >= 1);
+  const owedTip = (t) => (t.owed ? `owed at the end ${ron(t.owed.owed_ron)}${t.owed.owed_ron >= 1
+    ? ` (${[t.owed.overdraft_ron >= 1 ? `overdraft ${ron(t.owed.overdraft_ron)}` : '', t.owed.cards_ron >= 1 ? `cards ${ron(t.owed.cards_ron)}` : ''].filter(Boolean).join(', ')})` : ''}` : null);
   const legend = h('div', { class: 'legend' },
     h('span', {}, h('i', { class: 'sw spent' }), 'Spent'),
+    hasCommitted ? h('span', {}, h('i', { class: 'sw committed' }), 'Still to come') : '',
     hasIncome ? h('span', {}, h('i', { class: 'sw left' }), 'Left over') : '',
     hasIncome ? h('span', {}, h('i', { class: 'sw over' }), 'Over income') : '',
+    hasOwed ? h('span', {}, h('i', { class: 'sw owed' }), 'Owed at month end') : '',
     h('span', {}, h('b', { class: 'mk' }, '+12k'), 'one-off'));
   const trend = h('section', { class: 'card m-trend' },
     h('h2', {}, hasIncome ? 'Income and spending per month' : 'Spending per month'),
@@ -613,7 +664,9 @@ async function renderMonth(params) {
     scrollChart(d.trend.map((t) => ({ ...t, on: t.month === m, short: monthShort(t.month)[0],
       tip: [`${monthLabel(t.month)}${t.partial ? (t.month === thisMonth() ? ' (so far)' : ' (history starts mid-month)') : ''}`,
             hasIncome ? `income ${ron(t.income_ron)}` : null, `spent ${ron(t.outflow_ron)}`,
-            hasIncome ? (t.outflow_ron > t.income_ron ? `over by ${ron(t.outflow_ron - t.income_ron)}` : `left ${ron(t.income_ron - t.outflow_ron)}`) : null,
+            t.committed_ron >= 1 ? `still to come about ${ron(t.committed_ron)}` : null,
+            hasIncome ? (t.outflow_ron + t.committed_ron > t.income_ron ? `over by ${ron(t.outflow_ron + t.committed_ron - t.income_ron)}` : `left ${ron(t.income_ron - t.outflow_ron - t.committed_ron)}`) : null,
+            owedTip(t),
             t.one_off_out_ron ? `one-off out ${ron(t.one_off_out_ron)}` : null,
             t.one_off_in_ron ? `one-off in ${ron(t.one_off_in_ron)}` : null].filter(Boolean).join(' · ') })),
       { id: 'month-trend', label: 'Income and spending per month', dimOthers: false, band: false, fitPx: wide.matches ? wideCardPx(chartSpan()) : null,
@@ -624,32 +677,41 @@ async function renderMonth(params) {
           return [pat];
         },
         onTap: (p) => { if (p.month !== m) setTimeout(() => go('month', { m: p.month }, { replace: true }), 250); },
-        maxOf: (p) => Math.max(p.outflow_ron, hasIncome ? p.income_ron : 0),
+        height: hasOwed ? 300 : 220, ticks: true,
+        maxOf: (p) => Math.max(p.outflow_ron + p.committed_ron, hasIncome ? p.income_ron : 0),
+        minOf: hasOwed ? owedOf : null,
         labelOf: (p) => (p.one_off_out_ron ? `+${k(p.one_off_out_ron)}` : p.one_off_in_ron ? `↓${k(p.one_off_in_ron)}` : ''),
         draw: (svg, p, g) => {
           const dash = p.partial ? ' partial' : '';
           // A month with no income in the app is shown as it is: everything spent is over income.
           const known = hasIncome;
           const inc = known ? g.scale(p.income_ron) : 0, sp = g.scale(p.outflow_ron);
+          // What the month in progress has committed but not shown yet sits on top of what was spent, dashed.
+          const due = g.scale(p.committed_ron || 0), all = sp + due;
           const within = known ? Math.min(sp, inc) : sp;
-          if (known && inc > sp) svg.append(s('path', { d: barPath(g.x, g.base - inc, g.bw, inc - sp, 4), class: 'bar left' + dash }));
+          if (known && inc > all) svg.append(s('path', { d: barPath(g.x, g.base - inc, g.bw, inc - all, 4), class: 'bar left' + dash }));
           if (within > 0) svg.append(s('path', { d: barPath(g.x, g.base - within, g.bw, within, known ? 0 : 4), class: 'bar spent' + dash }));
-          if (known && sp > inc) {
-            svg.append(s('path', { d: barPath(g.x, g.base - sp, g.bw, sp - inc, 4), class: 'bar over' + dash }));
-            if (inc > 0) svg.append(s('line', { x1: g.x - 1, x2: g.x + g.bw + 1, y1: g.base - inc, y2: g.base - inc, class: 'income-line' }));
-          }
+          if (known && sp > inc) svg.append(s('path', { d: barPath(g.x, g.base - sp, g.bw, sp - inc, 4), class: 'bar over' + dash }));
+          if (due > 0) svg.append(s('rect', { x: g.x + 0.75, y: g.base - all, width: g.bw - 1.5, height: due, class: 'bar committed' }));
+          if (known && all > inc && inc > 0) svg.append(s('line', { x1: g.x - 1, x2: g.x + g.bw + 1, y1: g.base - inc, y2: g.base - inc, class: 'income-line' }));
+          // What you owed at the end of the month hangs below the zero line.
+          const owed = g.scale(owedOf(p));
+          if (owed > 0) svg.append(s('path', { d: barDown(g.x, g.base + 1, g.bw, owed, 4), class: 'bar owed' + dash }));
           // The selected month is outlined, not recoloured: every month keeps the same meaning of its colours.
           if (p.on) {
-            const top_ = Math.max(inc, sp);
-            svg.append(s('rect', { x: g.x - 2, y: g.base - top_ - 2, width: g.bw + 4, height: top_ + 2, rx: 5, class: 'selbar' }));
+            const top_ = Math.max(inc, all);
+            svg.append(s('rect', { x: g.x - 2, y: g.base - top_ - 2, width: g.bw + 4, height: top_ + owed + 4, rx: 5, class: 'selbar' }));
           }
         } }),
     h('p', { class: 'chart-note' }, wide.matches
       ? 'Click a month to open it, or use the ← and → keys · scroll the chart for older months · dashed: incomplete month'
-      : 'Tap a month to open it, or swipe the page left and right · scroll the chart for older months · dashed: incomplete month'),
+      : 'Tap a month to open it, or swipe the page left and right · scroll the chart for older months · dashed: incomplete month',
+      hasOwed ? ` · below the line: what you owed at the end of the month (overdraft in use and card balances), from ${monthLabel(d.trend.find((t) => t.owed).month)}` : ''),
     tableToggle(d.trend.map((t) => [monthLabel(t.month) + (t.partial ? ' (incomplete)' : ''), nf0.format(t.income_ron), nf0.format(t.outflow_ron),
-      nf0.format(t.income_ron - t.outflow_ron), t.one_off_out_ron || t.one_off_in_ron ? nf0.format(t.one_off_in_ron - t.one_off_out_ron) : '—']),
-      ['Month', 'Income', 'Spent', 'Left', 'One-off']));
+      t.committed_ron >= 1 ? nf0.format(t.committed_ron) : '—', nf0.format(t.income_ron - t.outflow_ron - t.committed_ron),
+      t.owed ? nf0.format(t.owed.owed_ron) : '—',
+      t.one_off_out_ron || t.one_off_in_ron ? nf0.format(t.one_off_in_ron - t.one_off_out_ron) : '—']),
+      ['Month', 'Income', 'Spent', 'Still to come', 'Left', 'Owed at end', 'One-off']));
 
   const maxCat = Math.max(1, ...d.categories.map((c) => c.outflow_ron));
   const cats = h('section', { class: 'card m-cats' }, h('h2', {}, 'By category'),
@@ -688,8 +750,11 @@ async function renderMonth(params) {
     view.prepend(h('button', { class: 'notice warn problem-banner', onclick: () => go('settings') },
       `⚠ ${r.problems[0]}${r.problems.length > 1 ? ` (and ${r.problems.length - 1} more)` : ''} · Settings`));
   }).catch(() => {});
-  view.replaceChildren(weekCard, hero, oneOffs, trend, cats, people, payees,
+  // The month's figures and the chart come first; last week's summary follows them, before the categories.
+  view.replaceChildren(hero, oneOffs, trend, weekCard, cats, people, payees,
     h('p', { class: 'faint center-text m-foot' }, `${d.pending_shown === false ? 'Blocked payments hidden' : 'Blocked payments included'} · newest ${d.newest_transaction || '—'}`));
+  // Opened from the weekly notification: go straight to the summary.
+  if (params.get('week') && weekCard) requestAnimationFrame(() => weekCard.scrollIntoView({ block: 'start' }));
 }
 
 function weekSummaryCard(w) {

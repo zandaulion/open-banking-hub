@@ -28,7 +28,7 @@ with bank-specific quirks described in [docs/BANKS.md](docs/BANKS.md).
 
 <table>
   <tr>
-    <td align="center"><img src="docs/screenshots/month-light.png" alt="Month: spending, income, what is left, and a chart of every month" width="250"><br><strong>Month</strong></td>
+    <td align="center"><img src="docs/screenshots/month-light.png" alt="Month: spending, income, what is left and what is still to come, and a chart of every month with what was owed at each month end below zero" width="250"><br><strong>Month</strong></td>
     <td align="center"><img src="docs/screenshots/recurring-light.png" alt="Recurring: regular payments, month-over-month change and income" width="250"><br><strong>Recurring</strong></td>
     <td align="center"><img src="docs/screenshots/month-dark.png" alt="Month in dark mode" width="250"><br><strong>Dark mode</strong></td>
   </tr>
@@ -169,8 +169,10 @@ From the terminal instead: `uv run bankhub auth start <bank>`, then
 
 - **Month**: spending so far vs the same days of last month, income and what is left, categories,
   top payees, one-offs, and a scrollable chart of every month. Blocked (pending) card payments count as soon as
-  they arrive (it says how much is still blocked; Settings can hide them until they settle); tap Income or Other money in for the list. At the top, the
-  weekly summary: last week against your usual week, what is worth a look and what is due. Paid at the end of
+  they arrive (it says how much is still blocked; Settings can hide them until they settle); tap Income or Other money in for the list. Under the chart, the
+  weekly summary: last week against your usual week, what is worth a look and what is due. Below the chart's
+  zero line, what you owed at each month end (overdraft in use and cards); for the month in progress, what is
+  still to come (bills still due, card purchases not on a statement yet). Paid at the end of
   the month? Settings → Months can make a month run from one payday to the next.
 - **Recurring**: subscriptions and bills with month-over-month change, what is still due this
   month, and regular income.

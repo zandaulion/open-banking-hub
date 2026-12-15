@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 0.9.0 (2026-12-15)
+
+- The monthly chart shows what you owed at the end of each month below the zero line: overdraft in use plus
+  what is owed on cards, from the first month the history can work it back. A "green" month whose red bar does
+  not shrink did not get you out of debt. Its tooltip and table split it into overdraft and cards.
+- The month in progress shows what is still to come: regular payments still due this month, and card
+  purchases since the card's last statement (they arrive with the next one), estimated from the card's usual
+  day-to-day spending over its last three statements. Month shows it under the tiles with what is left after
+  it, and the chart draws it as a dashed segment on top of what was spent.
+- The monthly chart is taller and has a y-axis: gridlines at round steps (about one every 28 px, such as
+  every 2,500 RON) with their values on a strip that stays put while the chart scrolls.
+- Month puts last week's summary under the chart, before the categories, so the month's figures and the
+  chart come first. Opening the weekly notification still goes straight to the summary.
+
 ## 0.8.0 (2026-12-15)
 
 - Settings → Months: a month can run from one payday to the next instead of the 1st to the last day, so the

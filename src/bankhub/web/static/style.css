@@ -104,6 +104,14 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 .chart .bar.partial.on { fill: color-mix(in srgb, var(--accent) 30%, transparent); stroke: var(--accent); }
 .scroller { overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: thin; -webkit-overflow-scrolling: touch; }
 .chart-wrap { position: relative; }
+/* A y-axis that stays put while the chart scrolls: labels over a strip of the card's colour, gridlines behind the bars. */
+.chart .grid { stroke: var(--line); stroke-width: 1; opacity: .7; }
+.chart-wrap.has-axis .scroller { padding-left: 34px; }
+.y-axis { position: absolute; left: 0; top: 0; bottom: 0; width: 34px; z-index: 1; pointer-events: none; background: var(--surface-1); }
+.chart-wrap.has-axis .year-pin { z-index: 2; left: 34px; }
+.y-axis span { position: absolute; right: 4px; transform: translateY(-50%); font-size: 10.5px; line-height: 1;
+  color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.y-axis span.zero { color: var(--text-primary); font-weight: 600; }
 /* Income tank: income is the light track, spending fills it, anything above income is "over". */
 .chart .bar.left { fill: url(#left-hatch); }   /* income not spent: hatched green, the mirror of the red "over" */
 .chart .hatch-bg { fill: color-mix(in srgb, var(--down) 18%, transparent); }
@@ -113,6 +121,11 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 .chart .bar.left.partial, .chart .bar.spent.partial, .chart .bar.over.partial { stroke: var(--text-muted); stroke-width: 1.2; stroke-dasharray: 3 2; }
 .chart .bar.spent.partial { fill: color-mix(in srgb, var(--accent) 45%, transparent); }
 .chart .income-line { stroke: var(--text-primary); stroke-width: 2; }
+/* Still to come in the month in progress: an outline on top of what was spent, never a fill. */
+.chart .bar.committed { fill: color-mix(in srgb, var(--accent) 12%, transparent); stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 3 2; }
+/* What you owed at the end of the month, below the zero line: the colour of "over", lighter, with an edge. */
+.chart .bar.owed { fill: color-mix(in srgb, var(--up) 38%, transparent); stroke: var(--up); stroke-width: 1; }
+.chart .bar.owed.partial { stroke-dasharray: 3 2; }
 .chart .colsel { fill: color-mix(in srgb, var(--text-primary) 9%, transparent); }
 .chart .selbar { fill: none; stroke: var(--text-primary); stroke-width: 2; }
 .chart g.dim { opacity: .4; }
@@ -125,6 +138,8 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 .legend .sw.left { background: repeating-linear-gradient(45deg, var(--down) 0 2px, color-mix(in srgb, var(--down) 18%, transparent) 2px 5px); }
 .legend .sw.spent { background: var(--accent); }
 .legend .sw.over { background: var(--up); }
+.legend .sw.committed { background: color-mix(in srgb, var(--accent) 12%, transparent); border: 1.5px dashed var(--accent); box-sizing: border-box; }
+.legend .sw.owed { background: color-mix(in srgb, var(--up) 38%, transparent); border: 1px solid var(--up); box-sizing: border-box; }
 .legend .mk { font-size: 10px; color: var(--text-secondary); }
 .year-pin { position: absolute; left: 0; top: 0; z-index: 1; padding: 0 6px 2px 0; font-size: 12px; font-weight: 600;
             color: var(--text-secondary); background: var(--surface-1); pointer-events: none; }
@@ -240,15 +255,15 @@ main#view { touch-action: pan-y; will-change: transform; }
                  margin: 0; border-radius: 0; border-left: 1px solid var(--line); box-shadow: -10px 0 30px rgba(0,0,0,.18); }
   body.panel-open main { margin-right: 440px; }
 
-  /* Month: the figures and the chart side by side, then categories and payees. */
+  /* Month: the figures and the chart side by side, then last week's summary, then categories and payees. */
   main#view[data-layout="month"] { column-count: auto; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px; align-items: start; }
   main#view[data-layout="month"] > .card { margin: 0; }
-  .m-week { grid-column: 1 / -1; order: 0; }
   .m-hero { grid-column: span 2; order: 1; }
   .m-trend { grid-column: span 4; order: 2; }
-  .m-cats { grid-column: span 3; order: 3; }
-  .m-payees { grid-column: span 3; order: 4; }
-  .m-oneoffs, .m-groups { grid-column: span 3; order: 5; }
+  .m-week { grid-column: 1 / -1; order: 3; }
+  .m-cats { grid-column: span 3; order: 4; }
+  .m-payees { grid-column: span 3; order: 5; }
+  .m-oneoffs, .m-groups { grid-column: span 3; order: 6; }
   .m-foot { grid-column: 1 / -1; order: 9; }
 
   /* Activity: one wide card, rows laid out as a table. */
@@ -319,3 +334,7 @@ main#view { touch-action: pan-y; will-change: transform; }
 .period-span { font-size: 12px; margin: 2px 0 8px; text-align: center; }
 .tile-link { border: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; width: 100%; }
 .tile-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.still-to-come { margin: 12px 0 0; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.still-to-come p { margin: 0; font-size: 14px; }
+.still-to-come p.faint { margin-top: 4px; font-size: 12.5px; }

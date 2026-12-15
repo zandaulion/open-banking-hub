@@ -130,6 +130,14 @@ def overview(conn: sqlite3.Connection, month: str) -> dict:
         trend.append({"month": m, "outflow_ron": spent, "income_ron": income, "one_off_out_ron": oo_out,
                       "one_off_in_ron": oo_in, "partial": m == current or starts_late})
         m = _shift_month(m, 1)
+    # What you owed at the end of each month: overdraft in use and card balances, drawn below zero.
+    ends = {t["month"]: min(ms.bounds(t["month"])[1], today.isoformat()) for t in trend}
+    owed = queries.owed_history(conn, ends, pending=BOOKED == WITH_PENDING, today=today)
+    # The month in progress also shows what it has committed but not shown yet, whichever month is viewed.
+    coming = still_to_come(conn, ms, current, today)
+    for t in trend:
+        t["owed"] = owed.get(t["month"])
+        t["committed_ron"] = coming["total_ron"] if t["month"] == current else 0.0
     excluded = conn.execute(
         "SELECT count(*), round(sum(abs(amount_ron)), 2) FROM transactions_clean"
         " WHERE is_internal_transfer = 1 AND booking_date BETWEEN ? AND ?", (start, end)).fetchone()
@@ -139,9 +147,43 @@ def overview(conn: sqlite3.Connection, month: str) -> dict:
         "SELECT 1 FROM recurring_series WHERE direction = 'in' UNION ALL"
         " SELECT 1 FROM transactions_clean WHERE kind = 'income' AND subcategory = 'salary' LIMIT 1").fetchone() is not None
     return {"month": month, "period": ms.to_dict(month), "current_month": current, **now, "has_regular_income": has_regular_income, "outflow_ron": now["spent_ron"], "previous": {"month": prev, **before},
-            "to_date": to_date, "categories": cats, "groups": group_month(conn, start, end), "payees": payees, "one_offs": one_offs, "trend": trend,
+            "to_date": to_date, "still_to_come": coming if month == current else None, "categories": cats, "groups": group_month(conn, start, end), "payees": payees, "one_offs": one_offs, "trend": trend,
             "internal_excluded": {"n": excluded[0], "volume_ron": excluded[1] or 0.0}, "pending_shown": BOOKED == WITH_PENDING,
             "newest_transaction": newest}
+
+
+def still_to_come(conn: sqlite3.Connection, ms: periods.Months, month: str, today: date) -> dict:
+    """What the month in progress has committed but not shown yet: regular payments still due this month,
+    and card purchases since the card's last statement (they arrive with the next one), estimated from the
+    card's usual day-to-day spending over its last three statements."""
+    due = queries.recurring_payments(conn, today=today, periods=ms)["this_month"]
+    start, end = ms.bounds(month)
+    cards = []
+    for acc in conn.execute("SELECT a.id, a.alias, coalesce(a.display_name, a.alias) AS name FROM accounts a"
+                            " WHERE a.active = 1 AND a.group_id IS NULL AND a.source = 'statement'"
+                            " AND a.cash_account_type = 'CARD'"):
+        stmts = conn.execute("SELECT period_start, period_end FROM card_statements WHERE account_id = ?"
+                             " ORDER BY period_end DESC LIMIT 3", (acc["id"],)).fetchall()
+        if not stmts:
+            continue
+        since = date.fromisoformat(stmts[0]["period_end"]) + timedelta(days=1)
+        first, until = max(since, date.fromisoformat(start)), min(today, date.fromisoformat(end))
+        days = (until - first).days + 1
+        covered = sum((date.fromisoformat(x["period_end"]) - date.fromisoformat(x["period_start"])).days + 1 for x in stmts)
+        if days <= 0 or covered < 20:
+            continue
+        spent = conn.execute(
+            f"""SELECT -coalesce(sum(c.amount_ron), 0) FROM transactions_clean c
+                WHERE c.account_alias = ? AND {BOOKED} AND {SPENT} AND c.is_recurring = 0
+                  AND c.booking_date BETWEEN ? AND ?""",
+            (acc["alias"], stmts[-1]["period_start"], stmts[0]["period_end"])).fetchone()[0] or 0.0
+        estimate = round(max(0.0, spent) / covered * days, 2)
+        if estimate >= 1:
+            cards.append({"account": acc["name"], "since": first.isoformat(), "days": days, "estimate_ron": estimate})
+    bills = round(due["expected_rest_ron"], 2)
+    card_total = round(sum(c["estimate_ron"] for c in cards), 2)
+    return {"total_ron": round(bills + card_total, 2), "bills_ron": bills, "bills": due["still_due"],
+            "cards_ron": card_total, "cards": cards}
 
 
 AMOUNT = re.compile(r"^\s*(?P<op>[<>]=?)?\s*(?P<a>\d+(?:[.,]\d{1,2})?)\s*(?:-\s*(?P<b>\d+(?:[.,]\d{1,2})?))?\s*(?:ron|lei|eur|€)?\s*$", re.I)

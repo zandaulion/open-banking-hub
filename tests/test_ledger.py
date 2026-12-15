@@ -363,3 +363,39 @@ def test_an_account_with_one_balance_has_no_overdraft(conn, rules):
                  " SELECT id, '2026-11-20T06:00:00+00:00', 'ITAV', 100000, 'RON' FROM accounts")
     acc = queries.balances(conn)["accounts"][0]
     assert acc["amount"] == 1000.0 and "overdraft" not in acc
+
+
+def test_owed_is_the_overdraft_in_use_plus_cards_at_each_month_end(conn, rules):
+    sync.register_session(conn, session("BRD", [("cur", "RON", "CACC")]))
+    store(conn, "cur", [tx("10", f"2026-{m:02d}-{d:02d}") for m in (10, 11) for d in range(1, 7)]
+          + [tx("1000", "2026-11-10", debit=False)])
+    conn.execute("INSERT INTO balance_snapshots(account_id, fetched_at, balance_type, amount_minor, currency)"
+                 " SELECT id, '2026-11-20T06:00:00+00:00', 'OTHR', -20000, 'RON' FROM accounts")
+    from bankhub import statements
+    from statement_fixture import statement
+    statements.store_statement(conn, statements.parse_brd_card(statement("RO00TEST0000000000000001")))
+    store(conn, "cur", [tx("30", "2026-11-19", status="PDNG")])
+    ledger.rebuild(conn, rules, today=date(2026, 11, 20))
+    ends = {"2026-09": "2026-09-30", "2026-10": "2026-10-31", "2026-11": "2026-11-20"}
+    owed = queries.owed_history(conn, ends, today=date(2026, 11, 20))
+    assert owed["2026-09"] is None                                      # before the history is complete
+    assert owed["2026-10"] == {"owed_ron": round(1140 + 9849.84, 2), "overdraft_ron": 1140.0, "cards_ron": 9849.84}
+    assert owed["2026-11"]["overdraft_ron"] == 200.0
+    # A blocked payment not in the balance yet counts when blocked payments are shown.
+    assert queries.owed_history(conn, ends, pending=True, today=date(2026, 11, 20))["2026-11"]["overdraft_ron"] == 230.0
+
+
+def test_the_month_in_progress_shows_bills_still_due_and_card_purchases_not_in_yet(conn, rules):
+    from bankhub import statements
+    from bankhub.web import data
+    from statement_fixture import statement
+    sync.register_session(conn, session("Revolut", [("me", "RON", "CACC")]))
+    store(conn, "me", [tx("49.99", f"2026-{m:02d}-05", name="Netflix") for m in (7, 8, 9, 10)])
+    statements.store_statement(conn, statements.parse_brd_card(statement("RO00TEST0000000000000001")))
+    today = date(2026, 11, 3)
+    ledger.rebuild(conn, rules, today=today)
+    c = data.still_to_come(conn, data.periods.Months(), "2026-11", today)
+    assert [b["merchant"] for b in c["bills"]] == ["Netflix"] and c["bills_ron"] == 49.99
+    card = c["cards"][0]
+    assert (card["since"], card["days"]) == ("2026-11-01", 3)           # the statement ended on 25 October
+    assert card["estimate_ron"] > 0 and c["total_ron"] == round(c["bills_ron"] + card["estimate_ron"], 2)

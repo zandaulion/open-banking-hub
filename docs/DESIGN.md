@@ -173,6 +173,12 @@ and its own `web.db` for invitations and devices.
   not arrived assumes the usual payday (the last working day, Monday to Friday, for an end-of-month salary;
   public holidays are not known, so the real payment wins once it lands). The overview says which month is in
   progress, because it can be the next calendar month. Card statements and net worth stay on their own dates.
+- **Owed and still to come:** the monthly chart hangs what you owed at each month end below zero (the
+  overdraft in use, from balances without the overdraft, plus card balances from their latest statement),
+  worked back like net worth (`queries.owed_history`), so it starts where every account's history is complete.
+  The month in progress adds what it has committed but not shown: regular payments whose next date falls in
+  it and has not been paid, and an estimate of card purchases since the last statement at the card's usual
+  daily rate (recurring card payments left out, so a subscription is not counted twice).
 - **Layouts:** one set of screens. Below 900 px it is the phone layout (bottom tabs, sheets). From 900 px a
   sidebar, cards in columns and per-screen grids (`main#view[data-layout]` in `style.css`); lists open their
   details in a side panel instead of a sheet. Charts are drawn to the width of their card (`fitPx`), so

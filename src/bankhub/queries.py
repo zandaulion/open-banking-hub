@@ -222,6 +222,7 @@ def recurring_payments(conn: sqlite3.Connection, *, include_missed: bool = True,
     all_months = [m for m in _months_back(today, 600, periods) if m >= min(first_month, months[0])]
     totals = {m: 0.0 for m in all_months}
     expected_rest = 0.0
+    still_due: list[dict] = []
     for r in rows:
         hist = per_month.get(r["id"], {})
         r["history"] = [{"month": m, "amount_ron": hist.get(m, 0.0)} for m in months]
@@ -237,7 +238,10 @@ def recurring_payments(conn: sqlite3.Connection, *, include_missed: bool = True,
         else:
             r["change"] = None
         if r["status"] == "active" and periods.name(date.fromisoformat(r["next_expected"])) == this_month and this_month not in hist:
-            expected_rest += r["monthly_ron"] if r["cadence"] != "annual" else (r["annual_ron"] or 0)
+            due = r["monthly_ron"] if r["cadence"] != "annual" else (r["annual_ron"] or 0)
+            expected_rest += due or 0
+            still_due.append({"merchant": r["merchant"], "category": r["category"], "expected": r["next_expected"],
+                              "amount_ron": round(due or 0, 2)})
     active = [r for r in rows if r["status"] == "active"]
     oldest = conn.execute("SELECT min(booking_date) FROM transactions_clean").fetchone()[0] or ""
     series_totals = [{"month": m, "amount_ron": round(totals[m], 2),
@@ -262,7 +266,7 @@ def recurring_payments(conn: sqlite3.Connection, *, include_missed: bool = True,
             "last_full_month": {**last_full, "previous_ron": before["amount_ron"],
                                 "change_pct": _change(last_full["amount_ron"], before["amount_ron"])},
             "this_month": {"month": this_month, "paid_ron": series_totals[-1]["amount_ron"],
-                           "expected_rest_ron": round(expected_rest, 2)},
+                           "expected_rest_ron": round(expected_rest, 2), "still_due": still_due},
             "note": "change compares the latest charge with the previous one: month-over-month (MoM) for monthly "
                     "bills, year-over-year (YoY) for annual ones; totals_by_month is by "
                     f"{'payday month (salary to salary)' if periods.payday else 'calendar month'}; "
@@ -290,21 +294,16 @@ def _continuous_from(counts: dict[str, int], first: str, last: str) -> str | Non
     return f"{y + mo // 12}-{mo % 12 + 1:02d}"
 
 
-def net_worth_history(conn: sqlite3.Connection, *, months: int = 24, today: date | None = None) -> dict:
-    """Total of your accounts minus what is owed on cards, at the end of each month, in RON.
+def _values_at(conn: sqlite3.Connection, ends: dict[str, str], rates: RateTable, *,
+               pending: bool = False, today: date | None = None) -> tuple[list[tuple[sqlite3.Row, bool, dict]], str | None]:
+    """Each own account's balance in RON on each day of `ends` (key -> YYYY-MM-DD), and the month from which
+    every account's history is complete (None: no limit).
 
-    Balances are only fetched from now on, so earlier months are worked back from the latest balance and
-    the booked transactions since. That is only right while an account's history has no gaps, so the series
-    starts where every account's history is complete. Accounts in a group (someone else's money) are left out;
-    a card counts from its first statement."""
-    today = today or date.today()
-    rates = RateTable(conn)
-    end_month = today.strftime("%Y-%m")
-    span = _months_back(today, months)
-    ends = {m: min(month_bounds(m)[1], today.isoformat()) for m in span}
-    series = {m: 0.0 for m in span}
-    cards_by_month = {m: 0.0 for m in span}
-    start = span[0]
+    Balances are only fetched from now on, so earlier days are worked back from the latest balance and the
+    booked transactions since. A card added from statements has the balance of its latest statement up to
+    that day, and nothing (None) before its first statement. `pending`: blocked payments not in the balance
+    yet are taken off it. Accounts in a group (someone else's money) are left out."""
+    out, start = [], None
     for acc in conn.execute("SELECT a.id, a.alias, a.currency, a.source, a.cash_account_type FROM accounts a"
                             " WHERE a.active = 1 AND a.group_id IS NULL"):
         snaps = conn.execute("SELECT fetched_at, amount_minor, currency FROM balance_snapshots WHERE account_id = ?"
@@ -313,30 +312,74 @@ def net_worth_history(conn: sqlite3.Connection, *, months: int = 24, today: date
             continue
         if acc["source"] == "statement" and acc["cash_account_type"] == "CARD":
             first_card = snaps[0]["fetched_at"][:7]
-            for m in span:
-                known = [s for s in snaps if s["fetched_at"][:10] <= ends[m]]
-                if m >= first_card and known:
-                    value = rates.to_ron(known[-1]["amount_minor"] / 100, known[-1]["currency"], ends[m]) or 0.0
-                    series[m] += value
-                    cards_by_month[m] += value
+            values = {}
+            for k, end in ends.items():
+                known = [x for x in snaps if x["fetched_at"][:10] <= end]
+                values[k] = (rates.to_ron(known[-1]["amount_minor"] / 100, known[-1]["currency"], end) or 0.0) \
+                    if end[:7] >= first_card and known else None
+            out.append((acc, True, values))
             continue
         latest = conn.execute(f"SELECT fetched_at, amount_minor, currency FROM balance_snapshots"
                               f" WHERE id = {own_balance_id('?')}", (acc["id"],) * 3).fetchone()
-        rows = conn.execute("SELECT booking_date, amount FROM transactions_clean WHERE account_alias = ? AND status = 'booked'",
-                            (acc["alias"],)).fetchall()
-        if rows:
+        rows = conn.execute("SELECT booking_date, amount, status FROM transactions_clean WHERE account_alias = ?"
+                            " AND status IN ('booked', 'pending')", (acc["alias"],)).fetchall()
+        booked = [r for r in rows if r["status"] == "booked"]
+        if booked:
             counts: dict[str, int] = {}
-            for r in rows:
+            for r in booked:
                 counts[r["booking_date"][:7]] = counts.get(r["booking_date"][:7], 0) + 1
-            start = max(start, _continuous_from(counts, min(counts), end_month) or start)
+            cont = _continuous_from(counts, min(counts), (today or date.today()).strftime("%Y-%m"))
+            if cont:
+                start = max(start or cont, cont)
         snap_day = latest["fetched_at"][:10]
+        values = {}
+        for k, end in ends.items():
+            value = latest["amount_minor"] / 100 - sum(r["amount"] for r in booked if end < r["booking_date"] <= snap_day)
+            if pending:
+                value += sum(r["amount"] for r in rows if r["status"] == "pending" and r["booking_date"] <= end)
+            values[k] = rates.to_ron(value, latest["currency"], end) or 0.0
+        out.append((acc, False, values))
+    return out, start
+
+
+def net_worth_history(conn: sqlite3.Connection, *, months: int = 24, today: date | None = None) -> dict:
+    """Total of your accounts minus what is owed on cards, at the end of each month, in RON.
+
+    Worked back from today's balances (see _values_at), so the series starts where every account's history
+    is complete. A card counts from its first statement."""
+    today = today or date.today()
+    end_month = today.strftime("%Y-%m")
+    span = _months_back(today, months)
+    ends = {m: min(month_bounds(m)[1], today.isoformat()) for m in span}
+    series = {m: 0.0 for m in span}
+    cards_by_month = {m: 0.0 for m in span}
+    values, cont = _values_at(conn, ends, RateTable(conn), today=today)
+    for _acc, card, vals in values:
         for m in span:
-            later = sum(r["amount"] for r in rows if ends[m] < r["booking_date"] <= snap_day)
-            value = latest["amount_minor"] / 100 - later
-            series[m] += rates.to_ron(value, latest["currency"], ends[m]) or 0.0
+            series[m] += vals[m] or 0.0
+            if card:
+                cards_by_month[m] += vals[m] or 0.0
+    start = max(span[0], cont or span[0])
     points = [{"month": m, "net_worth_ron": round(series[m], 2), "cards_ron": round(cards_by_month[m], 2),
                "partial": m == end_month} for m in span if m >= start]
     return {"months": points, "from": points[0]["month"] if points else None, "fx_basis": "BNR official rate"}
+
+
+def owed_history(conn: sqlite3.Connection, ends: dict[str, str], *, pending: bool = False,
+                 today: date | None = None) -> dict[str, dict | None]:
+    """What you owed at the end of each period (key -> its last day): overdraft in use on your own accounts
+    plus what is owed on cards, in RON. None where the history is not complete enough to work it back."""
+    values, cont = _values_at(conn, ends, RateTable(conn), pending=pending, today=today)
+    out: dict[str, dict | None] = {}
+    for k, end in ends.items():
+        if cont and end < cont + "-01":
+            out[k] = None
+            continue
+        overdraft = sum(max(0.0, -(v[k] or 0.0)) for _a, card, v in values if not card)
+        cards = sum(max(0.0, -(v[k] or 0.0)) for _a, card, v in values if card)
+        out[k] = {"owed_ron": round(overdraft + cards, 2), "overdraft_ron": round(overdraft, 2),
+                  "cards_ron": round(cards, 2)}
+    return out
 
 
 def credit_cards(conn: sqlite3.Connection) -> dict:

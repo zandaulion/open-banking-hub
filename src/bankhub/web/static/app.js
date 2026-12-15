@@ -31,7 +31,19 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 const monthLabel = (m) => `${MONTHS[+m.slice(5, 7) - 1]} ${m.slice(0, 4)}`;
 const monthShort = (m) => MONTHS[+m.slice(5, 7) - 1];
 const shiftMonth = (m, d) => { const dt = new Date(+m.slice(0, 4), +m.slice(5, 7) - 1 + d, 1); return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`; };
-const thisMonth = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+const calendarMonth = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+// With payday months (Settings) the month in progress can be the next calendar month, so the server says
+// which it is; the last answer is kept on the phone, and trusted only while it is next to the calendar month.
+let serverMonth = localStorage.getItem('current_month');
+const thisMonth = () => {
+  const cal = calendarMonth();
+  return serverMonth && [shiftMonth(cal, -1), cal, shiftMonth(cal, 1)].includes(serverMonth) ? serverMonth : cal;
+};
+function noteCurrentMonth(m) {
+  if (!m || m === serverMonth) return;
+  serverMonth = m;
+  localStorage.setItem('current_month', m);
+}
 const pretty = (cat) => (cat || '').replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
 // The year is shown whenever it is not the current one: "Mon 3 Nov 2025", but "Mon 17 Nov" for this year.
 const dayLabel = (iso) => {
@@ -40,6 +52,7 @@ const dayLabel = (iso) => {
   if (d.getFullYear() !== new Date().getFullYear()) opts.year = 'numeric';
   return d.toLocaleDateString('en-GB', opts);
 };
+const shiftDay = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
 function pctChange(now, before) { return before ? ((now - before) / before) * 100 : null; }
 
 // "▲ 12%" for spending up, "▼ 8%" down; colour is secondary to the arrow and sign.
@@ -542,6 +555,10 @@ async function renderMonth(params) {
   const m = state.month;
   setTitle('Month');
   const d = await monthData(m);
+  const guess = thisMonth();
+  noteCurrentMonth(d.current_month);
+  // Opened without a month and the guess was wrong (payday months, salary just landed): show the right one.
+  if (!params.get('m') && m === guess && thisMonth() !== guess) { state.month = thisMonth(); return renderMonth(params); }
   const isCurrent = m === thisMonth();
   state.monthBounds = { first: d.trend[0].month, last: thisMonth(), shown: m };
   // Fetch the neighbours in the background, so a swipe never waits for the network.
@@ -556,10 +573,14 @@ async function renderMonth(params) {
     h('button', { class: 'chip icon', 'aria-label': 'Previous month', disabled: m <= d.trend[0].month, onclick: () => { state.slideFrom = 'left'; go('month', { m: shiftMonth(m, -1) }, { replace: true }); } }, '‹'),
     h('strong', {}, monthLabel(m) + (isCurrent ? ' · so far' : '')),
     h('button', { class: 'chip icon', 'aria-label': 'Next month', disabled: isCurrent, onclick: () => { state.slideFrom = 'right'; go('month', { m: shiftMonth(m, 1) }, { replace: true }); } }, '›'));
+  const per = d.period;
+  const span = per && per.payday ? h('p', { class: 'faint period-span' }, isCurrent
+    ? `Since payday, ${dayLabel(per.start)}, until the next salary lands (${dayLabel(shiftDay(per.end, 1))} at the latest)`
+    : `Payday to payday: ${dayLabel(per.start)} – ${dayLabel(per.end)}`) : '';
 
   const over = d.left_ron < 0;
   const hero = h('section', { class: 'card m-hero' },
-    nav,
+    nav, span,
     h('p', { class: 'eyebrow' }, 'Spent'),
     h('div', { class: 'hero num' }, nf0.format(d.spent_ron), h('small', {}, 'RON')),
     h('div', { class: 'delta' }, deltaSpan(pctChange(d.spent_ron, compareTo)), ` ${compareText} (${ron(compareTo)})`),
@@ -690,7 +711,7 @@ function weekSummaryCard(w) {
     h('p', { class: 'faint', style: 'margin:6px 0 0;font-size:13px' },
       `${monthLabel(mo.month)} so far: ${ron(mo.spent_ron)}, against ${ron(mo.previous_ron)} in the same ${mo.days} days of ${monthLabel(mo.previous_month)}.`),
     section('Above usual', w.categories_up.map((c) => row(pretty(c.category), ron(c.spent_ron), `usually ${ron(c.usual_ron)} a week`,
-      () => go('tx', { m: w.end.slice(0, 7), category: c.category })))),
+      () => go('tx', { m: mo.month, category: c.category })))),
     section('Worth a look', w.worth_a_look.map((x) => row(x.payee, x.amount_ron != null ? ron(x.amount_ron, 2) : money(x.amount, x.currency),
       `${what[x.kind]} · ${dayLabel(x.date)}${x.usual_ron ? ` · usually ${ron(x.usual_ron)}` : ''}`, () => go('tx', { q: x.payee })))),
     section('Coming up', w.coming_up.map((x) => row(x.payee, money(x.amount, x.currency),
@@ -1085,6 +1106,24 @@ function titleCase(s) { return s.replace(/\b\w/g, (c) => c.toUpperCase()); }
 function b64ToBytes(b64) {
   const s = atob((b64 + '='.repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/'));
   return Uint8Array.from(s, (c) => c.charCodeAt(0));
+}
+function paydayCard() {
+  const input = h('input', { type: 'checkbox', disabled: true });
+  const msg = h('p', { class: 'muted', role: 'status', style: 'margin:4px 0 0' });
+  api('alerts').then((st) => { input.checked = !!st.settings.payday_months; input.disabled = !!state.offline; }).catch((e) => { msg.textContent = e.message; });
+  input.addEventListener('change', async () => {
+    input.disabled = true;
+    try {
+      await api('alerts/settings', { method: 'POST', body: { payday_months: input.checked } });
+      localStorage.removeItem('current_month'); serverMonth = null; state.month = thisMonth();
+      msg.textContent = input.checked ? 'A month now runs from one salary to the next.' : 'Months are calendar months again.';
+    } catch (e) { msg.textContent = e.message; input.checked = !input.checked; }
+    input.disabled = false;
+  });
+  return h('section', { class: 'card' }, h('h2', {}, 'Months'),
+    h('p', { class: 'faint', style: 'margin:-4px 0 6px;font-size:13px' },
+      'On, a month starts the day your salary lands and ends the day before the next one, so the salary and what it pays for are in the same month. A salary paid on 27 November starts December. Until the next salary arrives, it is expected on the usual payday. Salaries are the payments categorised as income › salary.'),
+    h('label', { class: 'toggle' }, input, 'Months start on payday'), msg);
 }
 function blockedCard() {
   const input = h('input', { type: 'checkbox', disabled: true });
@@ -1723,7 +1762,7 @@ async function renderSettings(params) {
   const about = h('section', { class: 'card' }, h('h2', {}, 'About'),
     h('p', { class: 'muted', style: 'margin:0' }, `Bank Hub ${d.version}. Updates install themselves the next time the app is opened.`),
     h('p', { class: 'faint', style: 'margin:6px 0 0;font-size:13px' }, 'Read-only: it can see your accounts, never move money.'));
-  const columns = [[banks, healthCard(d.health), link], [statementCard, groupsCard, categories, blockedCard()], [alertsCard(), assistantCard(), yourData, about]];
+  const columns = [[banks, healthCard(d.health), link], [statementCard, groupsCard, categories, blockedCard(), paydayCard()], [alertsCard(), assistantCard(), yourData, about]];
   view.replaceChildren(...(wide.matches ? columns.map((c) => h('div', { class: 'col' }, ...c)) : columns.flat()));
 }
 

@@ -166,6 +166,13 @@ and its own `web.db` for invitations and devices.
   once or used now and then (banks and health, adding data, groups, categories, notifications, export).
   `/api/status` lists what needs a look (a bank silent for two days, stopped backups, a card statement over 40
   days old) for the line on Accounts and the banner on Month.
+- **Months:** a calendar month by default. With "Months start on payday" (Settings) a month runs from the day
+  the salary lands to the day before the next one and keeps the name of the calendar month most of it falls
+  in, so every API that takes `YYYY-MM` is unchanged; only its bounds move (`bankhub/periods.py`). Paydays are
+  income › salary payments of at least half the usual salary, at least 20 days apart; a month whose salary has
+  not arrived assumes the usual payday (the last working day, Monday to Friday, for an end-of-month salary;
+  public holidays are not known, so the real payment wins once it lands). The overview says which month is in
+  progress, because it can be the next calendar month. Card statements and net worth stay on their own dates.
 - **Layouts:** one set of screens. Below 900 px it is the phone layout (bottom tabs, sheets). From 900 px a
   sidebar, cards in columns and per-screen grids (`main#view[data-layout]` in `style.css`); lists open their
   details in a side panel instead of a sheet. Charts are drawn to the width of their card (`fitPx`), so

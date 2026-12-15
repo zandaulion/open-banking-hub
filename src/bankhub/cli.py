@@ -8,7 +8,7 @@ from pathlib import Path
 
 import typer
 
-from . import fx, ledger, queries, redaction, statements, sync
+from . import fx, ledger, periods, queries, redaction, statements, sync
 from .config import load_config
 from .db import connect, connect_readonly, transaction, utcnow
 from .enablebanking import EnableBanking
@@ -219,15 +219,16 @@ def balances():
 @report_app.command("month")
 def report_month(month: str = typer.Argument(None, help="YYYY-MM; defaults to last month")):
     """Where did my money go: spending by category and top merchants, own transfers excluded."""
-    month = month or (date.today().replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
-    start, end = queries.month_bounds(month)
-    prev = (date.fromisoformat(start) - timedelta(days=1)).strftime("%Y-%m")
-    pstart, pend = queries.month_bounds(prev)
     with closing(_ro()) as conn:
+        ms = periods.Months(conn, periods.payday_setting(_cfg().data_dir))
+        month = month or periods.shift(ms.name(date.today()), -1)
+        start, end = ms.bounds(month)
+        prev = periods.shift(month, -1)
+        pstart, pend = ms.bounds(prev)
         cur = queries.spending_summary(conn, date_from=start, date_to=end, group_by="category")
         old = {g["name"]: g for g in queries.spending_summary(conn, date_from=pstart, date_to=pend)["groups"]}
         merchants = queries.spending_summary(conn, date_from=start, date_to=end, group_by="merchant", top=15)
-    typer.echo(f"\n{month}: spent {_money(cur['total_outflow_ron'])} RON, income {_money(cur['income_ron'])} RON,"
+    typer.echo(f"\n{month} ({start} to {end}): spent {_money(cur['total_outflow_ron'])} RON, income {_money(cur['income_ron'])} RON,"
                f" other money in {_money(cur['other_money_in_ron'])} RON")
     for o in cur["one_offs"]:
         typer.echo(f"  one-off: {_money(o['amount_ron'])} RON ({o['category']}, {o['booking_date']})")

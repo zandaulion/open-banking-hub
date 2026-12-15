@@ -6,11 +6,12 @@ redacted tables. No tool accepts SQL.
 
 from contextlib import closing
 from datetime import date
+from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
-from . import queries
+from . import periods, queries
 from .config import load_config
 from .db import connect_readonly
 
@@ -33,6 +34,10 @@ def build_server(db_path=None, *, auth_server_provider=None, auth=None, on_call=
 
     def db():
         return closing(connect_readonly(path))
+
+    def months(conn) -> periods.Months:
+        # The owner's choice in the app's Settings: calendar months, or payday to payday.
+        return periods.Months(conn, periods.payday_setting(Path(path).parent))
 
     @mcp.tool(annotations=READ_ONLY)
     def get_sync_status() -> dict:
@@ -71,14 +76,18 @@ def build_server(db_path=None, *, auth_server_provider=None, auth=None, on_call=
         """Regular spending (net of refunds) grouped by category, subcategory, merchant, month or account,
         plus income (salary-like regular money in and interest), other money in, what is left, and the
         one-offs listed separately (very large payments such as property or loan closure, kept out of the
-        totals). Defaults to the current month. Transfers between own accounts are never counted."""
+        totals). Defaults to the current month, which is payday to payday if the owner chose that (the result
+        says which). Transfers between own accounts are never counted."""
         track("get_spending_summary")
-        if not date_from:
-            date_from, end = queries.month_bounds(date.today().strftime("%Y-%m"))
-            date_to = date_to or end
         with db() as conn:
-            return queries.spending_summary(conn, date_from=date_from, date_to=date_to or date.today().isoformat(),
-                                            group_by=group_by, include_internal=include_internal_transfers)
+            period = None
+            if not date_from:
+                ms = months(conn)
+                period = ms.to_dict(ms.name(date.today()))
+                date_from, date_to = period["start"], date_to or period["end"]
+            out = queries.spending_summary(conn, date_from=date_from, date_to=date_to or date.today().isoformat(),
+                                           group_by=group_by, include_internal=include_internal_transfers)
+            return {**out, "month": period} if period else out
 
     @mcp.tool(annotations=READ_ONLY)
     def get_recurring_payments(include_missed: bool = True) -> dict:
@@ -86,7 +95,7 @@ def build_server(db_path=None, *, auth_server_provider=None, auth=None, on_call=
         monthly/annual totals in RON."""
         track("get_recurring_payments")
         with db() as conn:
-            return queries.recurring_payments(conn, include_missed=include_missed)
+            return queries.recurring_payments(conn, include_missed=include_missed, periods=months(conn))
 
     @mcp.tool(annotations=READ_ONLY)
     def get_net_worth(months: int = 24) -> dict:

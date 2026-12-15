@@ -32,6 +32,7 @@ DEFAULTS = {
     "weekly_day": 0,               # 0 = Monday
     "weekly_hour": 8,              # local time
     "show_pending": True,          # blocked (pending) payments count and are listed (an app setting, kept here)
+    "payday_months": False,        # a month runs from one salary to the next (an app setting, kept here)
 }
 LIMITS = {"weekly_day": 6, "weekly_hour": 23}
 SCHEMA = """

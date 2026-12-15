@@ -157,6 +157,7 @@ class AlertSettings(BaseModel):
     weekly_day: int | None = None
     weekly_hour: int | None = None
     show_pending: bool | None = None
+    payday_months: bool | None = None
 
 
 class AccountName(BaseModel):
@@ -217,6 +218,7 @@ def create_app(cfg: WebConfig) -> FastAPI:
     alerts = Alerts(cfg.core.data_dir / "web.db", cfg.core.data_dir)
     assistant = mcp_auth.Store(cfg.core.data_dir / "web.db")
     data.show_pending(alerts.settings()["show_pending"])
+    data.payday_months(alerts.settings()["payday_months"])
     if cfg.background:
         def weekly_loop():
             # Checks every five minutes whether the weekly summary is due; sending is logged, so it goes once.
@@ -296,11 +298,10 @@ def create_app(cfg: WebConfig) -> FastAPI:
 
     @app.get("/api/overview")
     def overview(month: str | None = None, dev: dict = Depends(device)):
-        month = month or date.today().strftime("%Y-%m")
-        if not MONTH.match(month):
+        if month and not MONTH.match(month):
             raise HTTPException(400, "month must be YYYY-MM")
         with ro() as conn:
-            return data.overview(conn, month)
+            return data.overview(conn, month or data.months(conn).name(date.today()))
 
     @app.get("/api/transactions")
     def transactions(month: str | None = None, category: str | None = None, q: str | None = None,
@@ -355,6 +356,7 @@ def create_app(cfg: WebConfig) -> FastAPI:
     def alerts_settings(body: AlertSettings, dev: dict = Depends(device)):
         saved = alerts.save_settings({k: v for k, v in body.model_dump().items() if v is not None})
         data.show_pending(saved["show_pending"])
+        data.payday_months(saved["payday_months"])
         return saved
 
     @app.post("/api/push/subscribe")

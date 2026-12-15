@@ -425,3 +425,26 @@ def test_blocked_payments_can_be_hidden_everywhere_from_settings(cfg, conn, rule
     assert _device(cfg).get(month).json()["pending_shown"] is False
     app.post("/api/alerts/settings", json={"show_pending": True}, headers=H)
     assert app.get(month).json()["spent_ron"] == 275.2
+
+
+def test_months_can_run_from_payday_to_payday(cfg, conn, rules):
+    today = date.today()
+    first = today.replace(day=1)
+    payday = first.replace(day=2)                     # a salary early in this calendar month
+    store(conn, "rev-ron", [tx("5000", payday.isoformat(), debit=False, name="Employer SA")])
+    ledger.rebuild(conn, rules)
+    conn.execute("UPDATE transactions_clean SET kind = 'income', subcategory = 'salary' WHERE amount_ron = 5000")
+    conn.commit()
+    app = _device(cfg)
+    month = f"/api/overview?month={today:%Y-%m}"
+    d = app.get(month).json()
+    assert (d["period"]["start"], d["period"]["payday"], d["current_month"]) == (first.isoformat(), False, f"{today:%Y-%m}")
+    assert app.post("/api/alerts/settings", json={"payday_months": True}, headers=H).json()["payday_months"] is True
+    d = app.get("/api/overview").json()               # no month: the one in progress
+    assert d["period"]["payday"] is True and d["period"]["start"] <= today.isoformat() <= d["period"]["end"]
+    assert d["current_month"] == d["month"]
+    # A payday on the 2nd starts the month of that calendar month, so Lidl on the 2nd is in it, not in the one before.
+    lidl = app.get(f"/api/transactions?month={d['month']}&q=Lidl").json()
+    assert lidl["total"] == (1 if today.day >= 2 else 0)
+    app.post("/api/alerts/settings", json={"payday_months": False}, headers=H)
+    assert app.get(month).json()["period"]["payday"] is False

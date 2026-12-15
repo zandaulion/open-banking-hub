@@ -13,7 +13,7 @@ from pathlib import Path
 
 import yaml
 
-from .. import queries
+from .. import periods, queries
 from ..recurring import group_key
 
 PAYEE = """CASE WHEN c.counterparty_type = 'merchant' THEN c.merchant
@@ -33,6 +33,19 @@ def show_pending(on: bool) -> None:
     global BOOKED, BASE
     BOOKED = WITH_PENDING if on else BOOKED_ONLY
     BASE = f"{BOOKED} AND c.is_internal_transfer = 0"
+# What a month is: a calendar month, or payday to payday (Settings, "Months start on payday"); see periods.
+PAYDAY = False
+
+
+def payday_months(on: bool) -> None:
+    global PAYDAY
+    PAYDAY = on
+
+
+def months(conn: sqlite3.Connection) -> periods.Months:
+    return periods.Months(conn, PAYDAY)
+
+
 SPENT = "c.kind IN ('spending', 'refund')"     # refunds are positive: they net against their category
 
 
@@ -40,13 +53,7 @@ def _rows(cur) -> list[dict]:
     return [dict(r) for r in cur.fetchall()]
 
 
-def _shift_month(month: str, delta: int) -> str:
-    y, m = int(month[:4]), int(month[5:7]) + delta
-    while m < 1:
-        y, m = y - 1, m + 12
-    while m > 12:
-        y, m = y + 1, m - 12
-    return f"{y:04d}-{m:02d}"
+_shift_month = periods.shift
 
 
 def _totals(conn, start: str, end: str) -> dict:
@@ -62,16 +69,18 @@ def _totals(conn, start: str, end: str) -> dict:
 
 
 def overview(conn: sqlite3.Connection, month: str) -> dict:
-    start, end = queries.month_bounds(month)
+    ms = months(conn)
+    start, end = ms.bounds(month)
     prev = _shift_month(month, -1)
-    pstart, pend = queries.month_bounds(prev)
+    pstart, pend = ms.bounds(prev)
     now, before = _totals(conn, start, end), _totals(conn, pstart, pend)
     # Same point in the previous month, so a half-finished month compares fairly.
     today = date.today()
     to_date = None
     if start <= today.isoformat() <= end:
-        cut = min(date.fromisoformat(pstart) + timedelta(days=today.day - 1), date.fromisoformat(pend))
-        to_date = {"day": today.day, "previous_spent_ron": _totals(conn, pstart, cut.isoformat())["spent_ron"]}
+        days = (today - date.fromisoformat(start)).days + 1
+        cut = min(date.fromisoformat(pstart) + timedelta(days=days - 1), date.fromisoformat(pend))
+        to_date = {"day": days, "previous_spent_ron": _totals(conn, pstart, cut.isoformat())["spent_ron"]}
 
     def by_category(a, b):
         return _rows(conn.execute(
@@ -99,21 +108,25 @@ def overview(conn: sqlite3.Connection, month: str) -> dict:
 
     # The whole history up to the current month, independent of the month being viewed,
     # so the chart stays put while the selection moves.
-    current = today.strftime("%Y-%m")
+    current = ms.name(today)
     oldest = conn.execute("SELECT min(booking_date) FROM transactions_clean").fetchone()[0]
-    first = oldest[:7] if oldest else month
-    per_month = {r[0]: r[1:] for r in conn.execute(
-        f"""SELECT substr(c.booking_date, 1, 7),
+    first = ms.name(date.fromisoformat(oldest)) if oldest else month
+    per_month: dict[str, list[float]] = {}
+    for day, *sums in conn.execute(
+        f"""SELECT c.booking_date,
                    -sum(CASE WHEN {SPENT} THEN c.amount_ron ELSE 0 END),
                    sum(CASE WHEN c.kind = 'income' THEN c.amount_ron ELSE 0 END),
                    sum(CASE WHEN c.kind = 'one_off' AND c.amount_ron < 0 THEN -c.amount_ron ELSE 0 END),
                    sum(CASE WHEN c.kind = 'one_off' AND c.amount_ron > 0 THEN c.amount_ron ELSE 0 END)
-            FROM transactions_clean c WHERE {BOOKED} GROUP BY 1""")}
+            FROM transactions_clean c WHERE {BOOKED} GROUP BY 1"""):
+        acc = per_month.setdefault(ms.name(date.fromisoformat(day)), [0.0, 0.0, 0.0, 0.0])
+        for i, x in enumerate(sums):
+            acc[i] += x or 0
     trend, m = [], first
     while m <= current:
         spent, income, oo_out, oo_in = (round(x or 0, 2) for x in per_month.get(m, (0, 0, 0, 0)))
-        # The month in progress, and a first month whose history starts after the 1st, are incomplete.
-        starts_late = oldest is not None and m == oldest[:7] and oldest[8:10] != "01"
+        # The month in progress, and a first month whose history starts after its first day, are incomplete.
+        starts_late = oldest is not None and m == first and oldest > ms.bounds(m)[0]
         trend.append({"month": m, "outflow_ron": spent, "income_ron": income, "one_off_out_ron": oo_out,
                       "one_off_in_ron": oo_in, "partial": m == current or starts_late})
         m = _shift_month(m, 1)
@@ -125,7 +138,7 @@ def overview(conn: sqlite3.Connection, month: str) -> dict:
     has_regular_income = conn.execute(
         "SELECT 1 FROM recurring_series WHERE direction = 'in' UNION ALL"
         " SELECT 1 FROM transactions_clean WHERE kind = 'income' AND subcategory = 'salary' LIMIT 1").fetchone() is not None
-    return {"month": month, **now, "has_regular_income": has_regular_income, "outflow_ron": now["spent_ron"], "previous": {"month": prev, **before},
+    return {"month": month, "period": ms.to_dict(month), "current_month": current, **now, "has_regular_income": has_regular_income, "outflow_ron": now["spent_ron"], "previous": {"month": prev, **before},
             "to_date": to_date, "categories": cats, "groups": group_month(conn, start, end), "payees": payees, "one_offs": one_offs, "trend": trend,
             "internal_excluded": {"n": excluded[0], "volume_ron": excluded[1] or 0.0}, "pending_shown": BOOKED == WITH_PENDING,
             "newest_transaction": newest}
@@ -155,7 +168,7 @@ def transactions(conn: sqlite3.Connection, *, month: str | None = None, category
                  kind: str | None = None, limit: int = 50, offset: int = 0) -> dict:
     where, args = [], []
     if month:
-        start, end = queries.month_bounds(month)
+        start, end = months(conn).bounds(month)
         where.append("c.booking_date BETWEEN ? AND ?")
         args += [start, end]
     if category:
@@ -235,7 +248,7 @@ def export_everything(conn: sqlite3.Connection, rules_text: str) -> dict:
 
 def recurring(conn: sqlite3.Connection) -> dict:
     """The redacted recurring view, with real payee names put back for the owner."""
-    data = queries.recurring_payments(conn)
+    data = queries.recurring_payments(conn, periods=months(conn))
     names = {}
     for sid, payee in conn.execute(
             f"""SELECT m.series_id, {PAYEE} FROM recurring_members m

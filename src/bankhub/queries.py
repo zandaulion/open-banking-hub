@@ -8,6 +8,7 @@ import sqlite3
 from datetime import date, datetime, timedelta, timezone
 
 from .fx import RateTable
+from .periods import Months, shift
 
 MAX_ROWS = 500
 GROUPS = {"category": "category", "merchant": "merchant", "month": "substr(booking_date, 1, 7)",
@@ -174,13 +175,9 @@ def spending_summary(conn: sqlite3.Connection, *, date_from: str, date_to: str, 
                     "transfers between own accounts are not in the totals; amounts in RON at the BNR rate"}
 
 
-def _months_back(today: date, n: int) -> list[str]:
-    y, m = today.year, today.month
-    out = []
-    for _ in range(n):
-        out.append(f"{y:04d}-{m:02d}")
-        y, m = (y, m - 1) if m > 1 else (y - 1, 12)
-    return out[::-1]
+def _months_back(today: date, n: int, months: Months | None = None) -> list[str]:
+    last = (months or Months()).name(today)
+    return [shift(last, -i) for i in range(n)][::-1]
 
 
 def _change(now: float | None, before: float | None) -> float | None:
@@ -190,9 +187,11 @@ def _change(now: float | None, before: float | None) -> float | None:
 
 
 def recurring_payments(conn: sqlite3.Connection, *, include_missed: bool = True,
-                       today: date | None = None) -> dict:
+                       today: date | None = None, periods: Months | None = None) -> dict:
+    """`periods` decides what a month is (calendar by default, payday months when the owner chose them)."""
     today = today or date.today()
-    months = _months_back(today, 13)
+    periods = periods or Months()
+    months = _months_back(today, 13, periods)
     statuses = ("active", "missed") if include_missed else ("active",)
     rows = _rows(conn.execute(
         f"""SELECT id, merchant, category, cadence, currency, last_amount, previous_amount, price_change_pct,
@@ -205,11 +204,13 @@ def recurring_payments(conn: sqlite3.Connection, *, include_missed: bool = True,
             FROM recurring_series WHERE status IN ({','.join('?' * len(statuses))}) AND direction = 'in'
             ORDER BY monthly_ron DESC""", statuses))
     per_month: dict[int, dict[str, float]] = {}
-    for sid, month, ron in conn.execute(
-            """SELECT m.series_id, substr(c.booking_date, 1, 7), -sum(c.amount_ron)
+    for sid, day, ron in conn.execute(
+            """SELECT m.series_id, c.booking_date, -sum(c.amount_ron)
                FROM recurring_members m JOIN transactions_clean c ON c.id = m.clean_id
                GROUP BY 1, 2"""):
-        per_month.setdefault(sid, {})[month] = round(ron or 0, 2)
+        hist = per_month.setdefault(sid, {})
+        month = periods.name(date.fromisoformat(day))
+        hist[month] = round(hist.get(month, 0.0) + (ron or 0), 2)
 
     charges_by_series: dict[int, list[tuple[str, float]]] = {}
     for sid, day, ron in conn.execute(
@@ -218,7 +219,7 @@ def recurring_payments(conn: sqlite3.Connection, *, include_missed: bool = True,
         charges_by_series.setdefault(sid, []).append((day, round(ron or 0, 2)))
     this_month = months[-1]
     first_month = min((m for hist in per_month.values() for m in hist), default=this_month)
-    all_months = [m for m in _months_back(today, 600) if m >= min(first_month, months[0])]
+    all_months = [m for m in _months_back(today, 600, periods) if m >= min(first_month, months[0])]
     totals = {m: 0.0 for m in all_months}
     expected_rest = 0.0
     for r in rows:
@@ -235,12 +236,13 @@ def recurring_payments(conn: sqlite3.Connection, *, include_missed: bool = True,
                            "previous_ron": prev_ron, "change_pct": _change(last_ron, prev_ron)}
         else:
             r["change"] = None
-        if r["status"] == "active" and r["next_expected"][:7] == this_month and this_month not in hist:
+        if r["status"] == "active" and periods.name(date.fromisoformat(r["next_expected"])) == this_month and this_month not in hist:
             expected_rest += r["monthly_ron"] if r["cadence"] != "annual" else (r["annual_ron"] or 0)
     active = [r for r in rows if r["status"] == "active"]
     oldest = conn.execute("SELECT min(booking_date) FROM transactions_clean").fetchone()[0] or ""
     series_totals = [{"month": m, "amount_ron": round(totals[m], 2),
-                      "partial": m == this_month or (m == oldest[:7] and oldest[8:10] != "01")}
+                      "partial": m == this_month or (bool(oldest) and m == periods.name(date.fromisoformat(oldest))
+                                                     and oldest > periods.bounds(m)[0])}
                      for m in all_months]
     last_full, before = series_totals[-2], series_totals[-3]
     monthly = [r for r in rows if r["status"] == "active" and r["cadence"] == "monthly" and r["change"]]
@@ -262,7 +264,8 @@ def recurring_payments(conn: sqlite3.Connection, *, include_missed: bool = True,
             "this_month": {"month": this_month, "paid_ron": series_totals[-1]["amount_ron"],
                            "expected_rest_ron": round(expected_rest, 2)},
             "note": "change compares the latest charge with the previous one: month-over-month (MoM) for monthly "
-                    "bills, year-over-year (YoY) for annual ones; totals_by_month is by calendar month; "
+                    "bills, year-over-year (YoY) for annual ones; totals_by_month is by "
+                    f"{'payday month (salary to salary)' if periods.payday else 'calendar month'}; "
                     "unrecognised payees are labelled by type, never by name"}
 
 

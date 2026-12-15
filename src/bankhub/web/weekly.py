@@ -45,12 +45,15 @@ def summary(conn: sqlite3.Connection, sent_on: date) -> dict:
     usual = round(median(known), 2) if len(known) >= 3 else None
 
     # The month so far against the same days of the month before.
-    m_start = end.replace(day=1)
-    prev_end_month = m_start - timedelta(days=1)
-    p_start = prev_end_month.replace(day=1)
-    p_end = min(p_start + timedelta(days=end.day - 1), prev_end_month)
-    month = {"month": m_start.strftime("%Y-%m"), "days": end.day, "spent_ron": _spent(conn, m_start, end),
-             "previous_ron": _spent(conn, p_start, p_end), "previous_month": p_start.strftime("%Y-%m")}
+    ms = data.months(conn)
+    name = ms.name(end)
+    m_start = date.fromisoformat(ms.bounds(name)[0])
+    days = (end - m_start).days + 1
+    prev = data.periods.shift(name, -1)
+    p_start, prev_end_month = (date.fromisoformat(x) for x in ms.bounds(prev))
+    p_end = min(p_start + timedelta(days=days - 1), prev_end_month)
+    month = {"month": name, "days": days, "spent_ron": _spent(conn, m_start, end),
+             "previous_ron": _spent(conn, p_start, p_end), "previous_month": prev}
 
     # Categories well above their usual week.
     rows = conn.execute(f"""SELECT c.category, c.booking_date, c.amount_ron FROM transactions_clean c

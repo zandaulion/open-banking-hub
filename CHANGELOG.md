@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 0.8.0 (2026-12-15)
+
+- Settings → Months: a month can run from one payday to the next instead of the 1st to the last day, so the
+  salary and what it pays for (rent, a loan paid the same day) fall in the same month. A month starts the day
+  the salary lands and is named after the calendar month most of it falls in: a salary paid on 27 November
+  starts December, one paid early on 20 December starts January. Salaries are the payments categorised
+  income › salary; small ones (under half the usual salary) and a second one within 20 days start nothing.
+  Until the next salary arrives it is expected on the usual payday: the last working day for a salary paid at
+  the end of the month. Month, its comparison with last month, the monthly chart, Activity's month filter,
+  regular payments by month, the weekly summary's month line, `bankhub report month` and the assistant's
+  "this month" follow it; credit card statements and net worth do not. Off by default.
+
 ## 0.7.1 (2026-12-05)
 
 - BRD blocked card payments were read as money in with no currency, so they counted as nothing. BRD sends

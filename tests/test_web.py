@@ -448,3 +448,23 @@ def test_months_can_run_from_payday_to_payday(cfg, conn, rules):
     assert lidl["total"] == (1 if today.day >= 2 else 0)
     app.post("/api/alerts/settings", json={"payday_months": False}, headers=H)
     assert app.get(month).json()["period"]["payday"] is False
+
+
+def test_a_shop_gets_a_clean_name_and_a_person_none():
+    from bankhub.web.data import looks_like_a_person, suggest_name
+    assert suggest_name("Payu*example.ro") == "example.ro"
+    assert suggest_name("CORNER SHOP NORD Bucuresti ROM") == "Corner Shop Nord"
+    assert suggest_name("Drogerie 330") == "Drogerie"
+    assert suggest_name("Bistro Exemplu Srl") == "Bistro Exemplu"
+    assert suggest_name("LA PIAZZA ESEMPIO ITA Orig: 12.00 EUR Curs: 5.0000 RON/EUR") == "La Piazza Esempio"
+    assert looks_like_a_person("Dl Example Person") and not looks_like_a_person("Bistro Exemplu Srl")
+
+
+def test_sort_offers_a_name_for_shops_only(cfg, conn, rules):
+    today = date.today()
+    store(conn, "rev-ron", [tx("12", today.strftime("%Y-%m-05"), name="Zarvex Exemplu Srl"),
+                            tx("30", today.strftime("%Y-%m-06"), name="Some Body", iban="RO49AAAA1B31007593840000")])
+    ledger.rebuild(conn, rules)
+    items = {i["example"]: i for i in _device(cfg).get("/api/inbox").json()["items"]}
+    assert items["Zarvex Exemplu Srl"]["name"] == "Zarvex Exemplu"
+    assert all(i["name"] is None for i in items.values() if i["bank_transfer"])

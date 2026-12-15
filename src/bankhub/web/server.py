@@ -113,6 +113,7 @@ class Rule(BaseModel):
     category: str
     subcategory: str | None = None
     name: str | None = None
+    card_only: bool = False      # a named shop seen only in card payments: never names a bank transfer
 
 
 class LinkStart(BaseModel):
@@ -544,7 +545,8 @@ def create_app(cfg: WebConfig) -> FastAPI:
         _check_category(body.category, body.subcategory)
         try:
             entry = rules_edit.add(cfg.core.rules_path, patterns=[body.pattern], category=body.category,
-                                   subcategory=body.subcategory, name=body.name or None)
+                                   subcategory=body.subcategory, name=body.name or None,
+                                   card_only=bool(body.name) and body.card_only)
         except ValueError as e:
             raise HTTPException(400, str(e))
         return {"rule": entry, "rebuilt": rebuild()}

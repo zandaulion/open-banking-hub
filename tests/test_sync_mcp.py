@@ -100,11 +100,38 @@ def test_mcp_tools_answer_from_clean_layer(conn, rules, tmp_path):
     server = build_server(tmp_path / "bankhub.db")
     tools = {t.name for t in asyncio.run(server.list_tools())}
     assert tools == {"get_sync_status", "get_balances", "query_transactions", "get_spending_summary",
-                     "get_recurring_payments", "get_net_worth", "compare_periods", "get_credit_cards", "get_week_summary"}
+                     "get_recurring_payments", "get_net_worth", "compare_periods", "get_credit_cards", "get_week_summary",
+                     "get_owed"}
     result = asyncio.run(server.call_tool("query_transactions", {"date_from": "2026-10-01"}))
     text = json.dumps([getattr(c, "text", "") for c in result.content])
     assert "Lidl" in text and "individual" in text
     assert "Jane" not in text and "RO49" not in text
+
+
+def test_the_assistant_sees_what_is_owed_and_what_unnamed_payees_are(conn, rules, tmp_path):
+    import asyncio
+    from datetime import date as d
+    from bankhub.mcp_server import build_server
+    from conftest import store
+
+    today = d.today()
+    sync.register_session(conn, session("BRD", [("cur", "RON", "CACC")]))
+    store(conn, "cur", [tx("10", today.replace(day=1).isoformat(), name="Lidl")])
+    conn.execute("INSERT INTO balance_snapshots(account_id, fetched_at, balance_type, amount_minor, currency)"
+                 " SELECT id, ?, 'OTHR', -150000, 'RON' FROM accounts", (f"{today.isoformat()}T06:00:00+00:00",))
+    ledger.rebuild(conn, rules)
+    server = build_server(tmp_path / "bankhub.db")
+
+    def call(tool, args):
+        r = asyncio.run(server.call_tool(tool, args))
+        out = r.structured_content or json.loads(r.content[0].text)
+        return out.get("result", out)
+
+    s = call("get_spending_summary", {})
+    assert s["owed"]["at_end"]["overdraft_ron"] == 1500.0 and "still_to_come" in s
+    assert "unnamed_merchant" in s["note"] and "not money available" in s["note"]
+    owed = call("get_owed", {"months": 2})["months"]
+    assert len(owed) == 2 and owed[-1]["overdraft_ron"] == 1500.0
 
 
 def test_windowed_bank_fetches_history_over_several_syncs(conn, key_path):

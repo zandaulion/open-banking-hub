@@ -908,7 +908,7 @@ async function renderInbox() {
   const intro = h('section', { class: 'card' },
     h('p', { class: 'eyebrow' }, 'Uncategorized'),
     h('div', { class: 'hero num' }, `${d.uncategorized_share_pct}`, h('small', {}, '% of spending')),
-    h('p', { class: 'muted', style: 'margin:8px 0 0' }, `${d.remaining} payee${d.remaining === 1 ? '' : 's'} to sort. Tap one to give it a category. Leave "Show name" off for local shops and people: the name then stays on this server and AI assistants only see the category.`));
+    h('p', { class: 'muted', style: 'margin:8px 0 0' }, `${d.remaining} payee${d.remaining === 1 ? '' : 's'} to sort. Tap one to give it a category. A shop is named by default, so the AI assistant can tell you where the money went; turn "Show name" off for anything you would rather it saw only as a category. Transfers to people are never named.`));
   state.panel = wide.matches;
   const list = h('section', { class: 'card' }, h('ul', { class: 'rows' }, d.items.map((it) => h('li', {},
     h('button', { class: 'rowbtn', onclick: (e) => { markSelected(e); openRuleSheet(it, d.categories); } },
@@ -979,8 +979,10 @@ addEventListener('popstate', () => {
 function openRuleSheet(item, categories) {
   const pattern = h('input', { value: item.pattern, autocomplete: 'off' });
   const picker = categoryPicker(categories);
-  const named = h('input', { type: 'checkbox' });
-  const name = h('input', { value: titleCase(item.pattern), hidden: true });
+  // A card payment to a shop is named by default (its name then reaches the AI assistant, which helps it explain
+  // the month); a bank transfer or a person is not.
+  const named = h('input', { type: 'checkbox', checked: !!item.name });
+  const name = h('input', { value: item.name || titleCase(item.pattern), hidden: !item.name });
   named.addEventListener('change', () => { name.hidden = !named.checked; });
   const msg = h('p', { class: 'muted', role: 'status' });
   const save = h('button', { class: 'btn primary' }, 'Save rule');
@@ -990,7 +992,7 @@ function openRuleSheet(item, categories) {
     if (!v.category) { msg.textContent = 'Choose a category.'; return; }
     save.disabled = true; msg.textContent = 'Saving and re-sorting…';
     try {
-      await api('inbox/rule', { method: 'POST', body: { pattern: pattern.value, ...v, name: named.checked ? name.value : null } });
+      await api('inbox/rule', { method: 'POST', body: { pattern: pattern.value, ...v, name: named.checked ? name.value : null, card_only: !item.bank_transfer } });
       sheet.close();
       refresh();
     } catch (e) { msg.textContent = e.message; save.disabled = false; }
@@ -1000,7 +1002,7 @@ function openRuleSheet(item, categories) {
     h('p', { class: 'muted', style: 'margin:4px 0 0' }, `${item.n} payments · ${ron(item.outflow_ron)}`),
     h('label', { class: 'field' }, 'Matches payees containing', pattern),
     ...picker.fields,
-    h('label', { class: 'toggle' }, named, 'Show name (chains and online services)'),
+    h('label', { class: 'toggle' }, named, 'Show name (to you and the AI assistant)'),
     h('label', { class: 'field' }, name),
     msg,
     h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => sheet.close() }, 'Cancel'), save));

@@ -172,7 +172,12 @@ def spending_summary(conn: sqlite3.Connection, *, date_from: str, date_to: str, 
             "internal_transfers_excluded": {"transactions": excluded[0], "volume_ron": excluded[1] or 0.0},
             "note": "booked transactions only; spending is net of refunds; income is salary-like regular money "
                     "in plus interest; one-offs (very large payments such as property or loan closure) and "
-                    "transfers between own accounts are not in the totals; amounts in RON at the BNR rate"}
+                    "transfers between own accounts are not in the totals; amounts in RON at the BNR rate; "
+                    "left_ron is this period's income minus its spending, not money available: it says nothing "
+                    "about debt carried in (see what is owed); payee labels: unnamed_merchant and unnamed_payee "
+                    "are payments the owner has categorised, with the name kept out of this view on purpose "
+                    "(they are not unexplained), individual is a transfer to a person, unknown_merchant is not "
+                    "categorised yet"}
 
 
 def _months_back(today: date, n: int, months: Months | None = None) -> list[str]:
@@ -365,6 +370,20 @@ def net_worth_history(conn: sqlite3.Connection, *, months: int = 24, today: date
     return {"months": points, "from": points[0]["month"] if points else None, "fx_basis": "BNR official rate"}
 
 
+def owed_between(conn: sqlite3.Connection, date_from: str, date_to: str, *, today: date | None = None) -> dict:
+    """What was owed (overdraft in use plus card balances) the day before a period and at its end (today at
+    the latest), and the change: whether a period paid debt down or added to it."""
+    today = today or date.today()
+    start = (date.fromisoformat(date_from) - timedelta(days=1)).isoformat()
+    end = min(date_to, today.isoformat())
+    o = owed_history(conn, {"before": start, "end": end}, pending=True, today=today)
+    change = round(o["end"]["owed_ron"] - o["before"]["owed_ron"], 2) if o["before"] and o["end"] else None
+    return {"before": o["before"], "at_end": o["end"], "change_ron": change, "end_date": end,
+            "note": "owed is overdraft in use on own accounts plus what is owed on credit cards (card balances "
+                    "are as of their latest statement); blocked payments count; null where the history is not "
+                    "complete enough to work it back; a negative change means debt was paid down"}
+
+
 def owed_history(conn: sqlite3.Connection, ends: dict[str, str], *, pending: bool = False,
                  today: date | None = None) -> dict[str, dict | None]:
     """What you owed at the end of each period (key -> its last day): overdraft in use on your own accounts
@@ -380,6 +399,41 @@ def owed_history(conn: sqlite3.Connection, ends: dict[str, str], *, pending: boo
         out[k] = {"owed_ron": round(overdraft + cards, 2), "overdraft_ron": round(overdraft, 2),
                   "cards_ron": round(cards, 2)}
     return out
+
+
+def still_to_come(conn: sqlite3.Connection, ms: Months, month: str, today: date, *, pending: bool = True) -> dict:
+    """What the month in progress has committed but not shown yet: regular payments still due this month,
+    and card purchases since the card's last statement (they arrive with the next one), estimated from the
+    card's usual day-to-day spending over its last three statements."""
+    due = recurring_payments(conn, today=today, periods=ms)["this_month"]
+    start, end = ms.bounds(month)
+    status = "c.status IN ('booked', 'pending')" if pending else "c.status = 'booked'"
+    cards = []
+    for acc in conn.execute("SELECT a.id, a.alias FROM accounts a"
+                            " WHERE a.active = 1 AND a.group_id IS NULL AND a.source = 'statement'"
+                            " AND a.cash_account_type = 'CARD'"):
+        stmts = conn.execute("SELECT period_start, period_end FROM card_statements WHERE account_id = ?"
+                             " ORDER BY period_end DESC LIMIT 3", (acc["id"],)).fetchall()
+        if not stmts:
+            continue
+        since = date.fromisoformat(stmts[0]["period_end"]) + timedelta(days=1)
+        first, until = max(since, date.fromisoformat(start)), min(today, date.fromisoformat(end))
+        days = (until - first).days + 1
+        covered = sum((date.fromisoformat(x["period_end"]) - date.fromisoformat(x["period_start"])).days + 1 for x in stmts)
+        if days <= 0 or covered < 20:
+            continue
+        spent = conn.execute(
+            f"""SELECT -coalesce(sum(c.amount_ron), 0) FROM transactions_clean c
+                WHERE c.account_alias = ? AND {status} AND c.kind IN ('spending', 'refund') AND c.is_recurring = 0
+                  AND c.booking_date BETWEEN ? AND ?""",
+            (acc["alias"], stmts[-1]["period_start"], stmts[0]["period_end"])).fetchone()[0] or 0.0
+        estimate = round(max(0.0, spent) / covered * days, 2)
+        if estimate >= 1:
+            cards.append({"account": acc["alias"], "since": first.isoformat(), "days": days, "estimate_ron": estimate})
+    bills = round(due["expected_rest_ron"], 2)
+    card_total = round(sum(c["estimate_ron"] for c in cards), 2)
+    return {"total_ron": round(bills + card_total, 2), "bills_ron": bills, "bills": due["still_due"],
+            "cards_ron": card_total, "cards": cards}
 
 
 def credit_cards(conn: sqlite3.Connection) -> dict:

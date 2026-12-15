@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## 0.9.1 (2026-12-15)
+
+- The AI assistant sees what is owed. `get_spending_summary` adds what was owed (overdraft in use plus card
+  balances) the day before the period and at its end, and the change; for the month in progress it adds what
+  is still to come. A new tool, `get_owed`, gives what was owed at the end of each month. The instructions
+  tell the assistant that money left over in a month is not money available while debt is owed.
+- The assistant is told what payee labels mean: `unnamed_merchant` and `unnamed_payee` are payments the owner
+  has categorised and keeps unnamed (not unexplained ones), `individual` is a transfer to a person, and
+  `unknown_merchant` is not categorised yet.
+- Sort names shops by default: for a card payment the sheet suggests a clean name from the bank's text
+  (payment-processor prefixes, "SRL", store numbers and the city removed) with "Show name" on, and saves it as
+  card-only, so it can never name a bank transfer. Transfers to people, and card payees that read like a
+  person ("Dl ...", "Dna ..."), still start unnamed. A named shop is what lets the AI assistant say where the
+  money went instead of "unnamed_merchant".
+
 ## 0.9.0 (2026-12-15)
 
 - The monthly chart shows what you owed at the end of each month below the zero line: overdraft in use plus

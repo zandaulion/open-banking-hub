@@ -153,37 +153,12 @@ def overview(conn: sqlite3.Connection, month: str) -> dict:
 
 
 def still_to_come(conn: sqlite3.Connection, ms: periods.Months, month: str, today: date) -> dict:
-    """What the month in progress has committed but not shown yet: regular payments still due this month,
-    and card purchases since the card's last statement (they arrive with the next one), estimated from the
-    card's usual day-to-day spending over its last three statements."""
-    due = queries.recurring_payments(conn, today=today, periods=ms)["this_month"]
-    start, end = ms.bounds(month)
-    cards = []
-    for acc in conn.execute("SELECT a.id, a.alias, coalesce(a.display_name, a.alias) AS name FROM accounts a"
-                            " WHERE a.active = 1 AND a.group_id IS NULL AND a.source = 'statement'"
-                            " AND a.cash_account_type = 'CARD'"):
-        stmts = conn.execute("SELECT period_start, period_end FROM card_statements WHERE account_id = ?"
-                             " ORDER BY period_end DESC LIMIT 3", (acc["id"],)).fetchall()
-        if not stmts:
-            continue
-        since = date.fromisoformat(stmts[0]["period_end"]) + timedelta(days=1)
-        first, until = max(since, date.fromisoformat(start)), min(today, date.fromisoformat(end))
-        days = (until - first).days + 1
-        covered = sum((date.fromisoformat(x["period_end"]) - date.fromisoformat(x["period_start"])).days + 1 for x in stmts)
-        if days <= 0 or covered < 20:
-            continue
-        spent = conn.execute(
-            f"""SELECT -coalesce(sum(c.amount_ron), 0) FROM transactions_clean c
-                WHERE c.account_alias = ? AND {BOOKED} AND {SPENT} AND c.is_recurring = 0
-                  AND c.booking_date BETWEEN ? AND ?""",
-            (acc["alias"], stmts[-1]["period_start"], stmts[0]["period_end"])).fetchone()[0] or 0.0
-        estimate = round(max(0.0, spent) / covered * days, 2)
-        if estimate >= 1:
-            cards.append({"account": acc["name"], "since": first.isoformat(), "days": days, "estimate_ron": estimate})
-    bills = round(due["expected_rest_ron"], 2)
-    card_total = round(sum(c["estimate_ron"] for c in cards), 2)
-    return {"total_ron": round(bills + card_total, 2), "bills_ron": bills, "bills": due["still_due"],
-            "cards_ron": card_total, "cards": cards}
+    """See queries.still_to_come; here cards go by the owner's name for them."""
+    out = queries.still_to_come(conn, ms, month, today, pending=BOOKED == WITH_PENDING)
+    names = dict(conn.execute("SELECT alias, coalesce(display_name, alias) FROM accounts").fetchall())
+    for c in out["cards"]:
+        c["account"] = names.get(c["account"], c["account"])
+    return out
 
 
 AMOUNT = re.compile(r"^\s*(?P<op>[<>]=?)?\s*(?P<a>\d+(?:[.,]\d{1,2})?)\s*(?:-\s*(?P<b>\d+(?:[.,]\d{1,2})?))?\s*(?:ron|lei|eur|€)?\s*$", re.I)
@@ -416,6 +391,31 @@ def rename_account(conn: sqlite3.Connection, alias: str, name: str | None) -> bo
     return conn.execute("UPDATE accounts SET display_name=? WHERE alias=?", (name, alias)).rowcount > 0
 
 
+_PROCESSOR = re.compile(r"^(ep|payu|mpy|ntp|paypoint|sq|sumup|uzr|neropay|nyx|paddle\.net)\s*\*\s*", re.I)
+_LEGAL = re.compile(r"[\s,]+(s\s?r\s?l|s\.r\.l\.?|s\s?a|s\.a\.|gmbh|inc\.?|ag|bv|ltd|s\s?r)\.?$", re.I)
+_TAIL = re.compile(r"[\s,-]+(\d+|c\d+|s\d+|b\d+|[a-z]|bucuresti|bucharest|sector \d|ro|rom|sec)$", re.I)
+_PERSON = re.compile(r"^(dl|dna|d-na|d-l)\b", re.I)
+
+
+def suggest_name(example: str) -> str:
+    """A readable shop name from the bank's text: 'Payu*example.ro' -> 'example.ro', 'CORNER SHOP NORD Bucuresti
+    ROM' -> 'Corner Shop Nord', 'Drogerie 330' -> 'Drogerie', 'Bistro Exemplu Srl' -> 'Bistro Exemplu'. Card-payment text only: the
+    owner checks it before it is saved."""
+    s = re.sub(r"\s+Orig:.*$", "", (example or "").split(" | ")[0]).strip()
+    s = re.sub(r"\s+[A-Z]{3}$", "", s)
+    s = _PROCESSOR.sub("", s).strip()
+    for _ in range(4):
+        s = _TAIL.sub("", _LEGAL.sub("", s).strip()).strip()
+    if s.isupper() or s.islower():
+        s = s.lower() if re.search(r"\.[a-z]{2,3}$", s.lower()) else s.title()
+    return s
+
+
+def looks_like_a_person(example: str) -> bool:
+    """'Dl ...' / 'Dna ...' (Mr / Mrs): a person paid by card, never named."""
+    return bool(_PERSON.search((example or "").strip()))
+
+
 def suggest_pattern(example: str) -> str:
     """A pattern that is a real substring of the payee text and keeps what tells products apart:
     'Ep*example.ro' -> 'example.ro' (a payment processor before the '*'),
@@ -460,7 +460,10 @@ def inbox(conn: sqlite3.Connection, limit: int = 40) -> dict:
             continue
         g = groups.setdefault(key, {"key": key, "example": name or desc, "pattern": suggest_pattern(name or desc),
                                     "n": 0, "outflow_ron": 0.0,
-                                    "last_date": day, "bank_transfer": bool(has_acct)})
+                                    "last_date": day, "bank_transfer": bool(has_acct),
+                                    # A shop's name, offered for card payments only (never for people).
+                                    "name": None if has_acct or looks_like_a_person(name or desc)
+                                    else suggest_name(name or desc)})
         g["n"] += 1
         g["outflow_ron"] = round(g["outflow_ron"] - (ron or 0), 2)
         g["last_date"] = max(g["last_date"], day)

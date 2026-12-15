@@ -583,15 +583,29 @@ route();
 
 // ---------------------------------------------------------------- month
 // The month in progress: what it has committed but not shown yet, so "Left" is not read as free money.
-function stillToCome(c, left) {
+function stillToCome(c, left, paid) {
   if (!c || c.total_ron < 1) return '';
+  const free = left === null ? 0 : left - c.total_ron - paid;
   const parts = [];
   if (c.bills_ron >= 1) parts.push(`${ron(c.bills_ron)} of regular payments still due (${c.bills.map((b) => b.merchant || pretty(b.category)).join(', ')})`);
   for (const card of c.cards) parts.push(`about ${ron(card.estimate_ron)} on the ${card.account} since ${dayLabel(card.since)}, estimated: those purchases arrive with the next statement`);
   return h('div', { class: 'still-to-come' },
     h('p', {}, h('strong', {}, `Still to come: about ${ron(c.total_ron)}`),
-      left === null ? '' : ` · left after that ${left - c.total_ron < 0 ? '▲ over by ' : ''}${ron(Math.abs(left - c.total_ron))}`),
+      left === null ? '' : ` · ${free < 0 ? `over by ${ron(-free)}` : free < 1 ? 'nothing left' : `left ${ron(free)}`} after that${paid >= 1 ? ` and the ${ron(paid)} that paid off debt` : ''}`),
     h('p', { class: 'faint' }, parts.join('; ') + '.'));
+}
+// The month in progress: what is owed right now, the one number that says whether there is money to spare.
+function whereYouStand(t) {
+  if (!t || !t.owed || t.owed.owed_ron < 1) return '';
+  const o = t.owed, parts = [];
+  if (o.overdraft_ron >= 1) parts.push(`${ron(o.overdraft_ron)} of overdraft in use`);
+  if (o.cards_ron >= 1) parts.push(`${ron(o.cards_ron)} on cards`);
+  const total = o.owed_ron + (t.committed_ron || 0);
+  return h('div', { class: 'where-you-stand' },
+    h('p', {}, h('strong', {}, `Where you stand: you owe ${ron(o.owed_ron)} now`),
+      t.committed_ron >= 1 ? ` · ${ron(total)} with what is still to come` : ''),
+    h('p', { class: 'faint' }, parts.join(' and ') + (t.paid_down_ron >= 1
+      ? `. This month has already paid ${ron(t.paid_down_ron)} off what was owed at the end of last month, so that part of what is left is not spare.` : '.')));
 }
 async function renderMonth(params) {
   if (params.get('m')) state.month = params.get('m');
@@ -622,6 +636,7 @@ async function renderMonth(params) {
     : `Payday to payday: ${dayLabel(per.start)} – ${dayLabel(per.end)}`) : '';
 
   const over = d.left_ron < 0;
+  const thisPoint = d.trend.find((t) => t.month === m);
   const hero = h('section', { class: 'card m-hero' },
     nav, span,
     h('p', { class: 'eyebrow' }, 'Spent'),
@@ -633,7 +648,8 @@ async function renderMonth(params) {
       h('div', { class: 'tile' }, h('div', { class: 'label' }, over && hasIncome ? 'Over income by' : 'Left'),
         h('div', { class: `value num ${over && hasIncome ? 'up' : ''}` }, hasIncome ? `${over ? '▲ ' : ''}${nf0.format(Math.abs(d.left_ron))}` : '—')),
       h('button', { class: 'tile tile-link', onclick: () => go('tx', { m, kind: 'other_in' }) }, h('div', { class: 'label' }, 'Other money in ›'), h('div', { class: 'value num' }, nf0.format(d.other_in_ron)))),
-    stillToCome(d.still_to_come, hasIncome ? d.left_ron : null),
+    stillToCome(d.still_to_come, hasIncome ? d.left_ron : null, thisPoint ? thisPoint.paid_down_ron || 0 : 0),
+    isCurrent ? whereYouStand(thisPoint) : '',
     hasIncome ? '' : h('p', { class: 'faint', style: 'margin:10px 0 0;font-size:13px' }, 'Income shows once the account your salary arrives in is linked.'));
 
   const oneOffs = d.one_offs.length ? h('section', { class: 'card m-oneoffs' },
@@ -649,11 +665,14 @@ async function renderMonth(params) {
   const owedOf = (t) => (t.owed ? t.owed.owed_ron : 0);
   const hasOwed = d.trend.some((t) => owedOf(t) >= 1);
   const hasCommitted = d.trend.some((t) => t.committed_ron >= 1);
+  const paidOf = (t) => (hasIncome ? t.paid_down_ron || 0 : 0);
+  const hasPaid = d.trend.some((t) => paidOf(t) >= 1);
   const owedTip = (t) => (t.owed ? `owed at the end ${ron(t.owed.owed_ron)}${t.owed.owed_ron >= 1
     ? ` (${[t.owed.overdraft_ron >= 1 ? `overdraft ${ron(t.owed.overdraft_ron)}` : '', t.owed.cards_ron >= 1 ? `cards ${ron(t.owed.cards_ron)}` : ''].filter(Boolean).join(', ')})` : ''}` : null);
   const legend = h('div', { class: 'legend' },
     h('span', {}, h('i', { class: 'sw spent' }), 'Spent'),
     hasCommitted ? h('span', {}, h('i', { class: 'sw committed' }), 'Still to come') : '',
+    hasPaid ? h('span', {}, h('i', { class: 'sw paid' }), 'Paid off debt') : '',
     hasIncome ? h('span', {}, h('i', { class: 'sw left' }), 'Left over') : '',
     hasIncome ? h('span', {}, h('i', { class: 'sw over' }), 'Over income') : '',
     hasOwed ? h('span', {}, h('i', { class: 'sw owed' }), 'Owed at month end') : '',
@@ -665,7 +684,8 @@ async function renderMonth(params) {
       tip: [`${monthLabel(t.month)}${t.partial ? (t.month === thisMonth() ? ' (so far)' : ' (history starts mid-month)') : ''}`,
             hasIncome ? `income ${ron(t.income_ron)}` : null, `spent ${ron(t.outflow_ron)}`,
             t.committed_ron >= 1 ? `still to come about ${ron(t.committed_ron)}` : null,
-            hasIncome ? (t.outflow_ron + t.committed_ron > t.income_ron ? `over by ${ron(t.outflow_ron + t.committed_ron - t.income_ron)}` : `left ${ron(t.income_ron - t.outflow_ron - t.committed_ron)}`) : null,
+            paidOf(t) >= 1 ? `paid off debt ${ron(paidOf(t))}` : null,
+            hasIncome ? (t.outflow_ron + t.committed_ron > t.income_ron ? `over by ${ron(t.outflow_ron + t.committed_ron - t.income_ron)}` : `left ${ron(t.income_ron - t.outflow_ron - t.committed_ron - paidOf(t))}`) : null,
             owedTip(t),
             t.one_off_out_ron ? `one-off out ${ron(t.one_off_out_ron)}` : null,
             t.one_off_in_ron ? `one-off in ${ron(t.one_off_in_ron)}` : null].filter(Boolean).join(' · ') })),
@@ -674,7 +694,10 @@ async function renderMonth(params) {
           // Money left over is hatched, so it is not told apart from "over income" by colour alone.
           const pat = s('pattern', { id: 'left-hatch', width: 6, height: 6, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' });
           pat.append(s('rect', { width: 6, height: 6, class: 'hatch-bg' }), s('line', { x1: 0, y1: 0, x2: 0, y2: 6, class: 'hatch-line' }));
-          return [pat];
+          // Left over that paid off earlier debt: hatched the other way, in the colour of what is owed.
+          const paid = s('pattern', { id: 'paid-hatch', width: 6, height: 6, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(-45)' });
+          paid.append(s('rect', { width: 6, height: 6, class: 'paid-bg' }), s('line', { x1: 0, y1: 0, x2: 0, y2: 6, class: 'paid-line' }));
+          return [pat, paid];
         },
         onTap: (p) => { if (p.month !== m) setTimeout(() => go('month', { m: p.month }, { replace: true }), 250); },
         height: hasOwed ? 300 : 220, ticks: true,
@@ -689,7 +712,10 @@ async function renderMonth(params) {
           // What the month in progress has committed but not shown yet sits on top of what was spent, dashed.
           const due = g.scale(p.committed_ron || 0), all = sp + due;
           const within = known ? Math.min(sp, inc) : sp;
-          if (known && inc > all) svg.append(s('path', { d: barPath(g.x, g.base - inc, g.bw, inc - all, 4), class: 'bar left' + dash }));
+          // Above what was spent and is still to come: first what paid off earlier debt, then what is really left.
+          const paid = known && inc > all ? Math.min(g.scale(paidOf(p)), inc - all) : 0;
+          if (paid > 0) svg.append(s('path', { d: barPath(g.x, g.base - all - paid, g.bw, paid, inc - all - paid >= 1 ? 0 : 4), class: 'bar paid' + dash }));
+          if (known && inc - all - paid >= 1) svg.append(s('path', { d: barPath(g.x, g.base - inc, g.bw, inc - all - paid, 4), class: 'bar left' + dash }));
           if (within > 0) svg.append(s('path', { d: barPath(g.x, g.base - within, g.bw, within, known ? 0 : 4), class: 'bar spent' + dash }));
           if (known && sp > inc) svg.append(s('path', { d: barPath(g.x, g.base - sp, g.bw, sp - inc, 4), class: 'bar over' + dash }));
           if (due > 0) svg.append(s('rect', { x: g.x + 0.75, y: g.base - all, width: g.bw - 1.5, height: due, class: 'bar committed' }));
@@ -706,12 +732,14 @@ async function renderMonth(params) {
     h('p', { class: 'chart-note' }, wide.matches
       ? 'Click a month to open it, or use the ← and → keys · scroll the chart for older months · dashed: incomplete month'
       : 'Tap a month to open it, or swipe the page left and right · scroll the chart for older months · dashed: incomplete month',
-      hasOwed ? ` · below the line: what you owed at the end of the month (overdraft in use and card balances), from ${monthLabel(d.trend.find((t) => t.owed).month)}` : ''),
+      hasOwed ? ` · below the line: what you owed at the end of the month (overdraft in use and card balances), from ${monthLabel(d.trend.find((t) => t.owed).month)}` : '',
+      hasPaid ? ' · paid off debt: the part of what was left that went into paying down what was owed the month before, so it is not money to spare' : ''),
     tableToggle(d.trend.map((t) => [monthLabel(t.month) + (t.partial ? ' (incomplete)' : ''), nf0.format(t.income_ron), nf0.format(t.outflow_ron),
-      t.committed_ron >= 1 ? nf0.format(t.committed_ron) : '—', nf0.format(t.income_ron - t.outflow_ron - t.committed_ron),
+      t.committed_ron >= 1 ? nf0.format(t.committed_ron) : '—', paidOf(t) >= 1 ? nf0.format(paidOf(t)) : '—',
+      nf0.format(t.income_ron - t.outflow_ron - t.committed_ron - paidOf(t)),
       t.owed ? nf0.format(t.owed.owed_ron) : '—',
       t.one_off_out_ron || t.one_off_in_ron ? nf0.format(t.one_off_in_ron - t.one_off_out_ron) : '—']),
-      ['Month', 'Income', 'Spent', 'Still to come', 'Left', 'Owed at end', 'One-off']));
+      ['Month', 'Income', 'Spent', 'Still to come', 'Paid off debt', 'Left', 'Owed at end', 'One-off']));
 
   const maxCat = Math.max(1, ...d.categories.map((c) => c.outflow_ron));
   const cats = h('section', { class: 'card m-cats' }, h('h2', {}, 'By category'),

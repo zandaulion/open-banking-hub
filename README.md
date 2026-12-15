@@ -172,7 +172,9 @@ From the terminal instead: `uv run bankhub auth start <bank>`, then
   they arrive (it says how much is still blocked; Settings can hide them until they settle); tap Income or Other money in for the list. Under the chart, the
   weekly summary: last week against your usual week, what is worth a look and what is due. Below the chart's
   zero line, what you owed at each month end (overdraft in use and cards); for the month in progress, what is
-  still to come (bills still due, card purchases not on a statement yet). Paid at the end of
+  still to come (bills still due, card purchases not on a statement yet) and where you stand: what you owe now,
+  and that plus what is still to come. Money left over that paid down last month's debt is drawn as
+  "paid off debt", not as spare. Paid at the end of
   the month? Settings → Months can make a month run from one payday to the next.
 - **Recurring**: subscriptions and bills with month-over-month change, what is still due this
   month, and regular income.

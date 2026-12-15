@@ -179,6 +179,10 @@ and its own `web.db` for invitations and devices.
   The month in progress adds what it has committed but not shown: regular payments whose next date falls in
   it and has not been paid, and an estimate of card purchases since the last statement at the card's usual
   daily rate (recurring card payments left out, so a subscription is not counted twice).
+- **Paid off debt:** a month's left-over and the smaller debt below the line are the same money, so the part
+  of what was left that matches the drop in what was owed since the month before (`data.paid_down`, capped at
+  what was left after what is still to come) is drawn apart as "paid off debt", not as "left over". The month
+  in progress also says where you stand: what is owed now, and that plus what is still to come.
 - **Layouts:** one set of screens. Below 900 px it is the phone layout (bottom tabs, sheets). From 900 px a
   sidebar, cards in columns and per-screen grids (`main#view[data-layout]` in `style.css`); lists open their
   details in a side panel instead of a sheet. Charts are drawn to the width of their card (`fitPx`), so

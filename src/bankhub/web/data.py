@@ -138,6 +138,7 @@ def overview(conn: sqlite3.Connection, month: str) -> dict:
     for t in trend:
         t["owed"] = owed.get(t["month"])
         t["committed_ron"] = coming["total_ron"] if t["month"] == current else 0.0
+    paid_down(trend)
     excluded = conn.execute(
         "SELECT count(*), round(sum(abs(amount_ron)), 2) FROM transactions_clean"
         " WHERE is_internal_transfer = 1 AND booking_date BETWEEN ? AND ?", (start, end)).fetchone()
@@ -150,6 +151,16 @@ def overview(conn: sqlite3.Connection, month: str) -> dict:
             "to_date": to_date, "still_to_come": coming if month == current else None, "categories": cats, "groups": group_month(conn, start, end), "payees": payees, "one_offs": one_offs, "trend": trend,
             "internal_excluded": {"n": excluded[0], "volume_ron": excluded[1] or 0.0}, "pending_shown": BOOKED == WITH_PENDING,
             "newest_transaction": newest}
+
+
+def paid_down(trend: list[dict]) -> None:
+    """Set each month's paid_down_ron: the part of the money left over that went into paying down what was
+    owed at the end of the month before. It is not spare, and drawing it as "left over" above the smaller
+    debt below the line counts the same money twice."""
+    for prev_t, t in zip([None, *trend], trend):
+        left = t["income_ron"] - t["outflow_ron"] - t.get("committed_ron", 0.0)
+        drop = (prev_t["owed"]["owed_ron"] - t["owed"]["owed_ron"]) if prev_t and prev_t.get("owed") and t.get("owed") else 0.0
+        t["paid_down_ron"] = round(max(0.0, min(drop, left)), 2)
 
 
 def still_to_come(conn: sqlite3.Connection, ms: periods.Months, month: str, today: date) -> dict:

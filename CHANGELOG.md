@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.9.2 (2026-12-15)
+
+- The monthly chart no longer counts money twice. The part of a month's left-over that paid down what was
+  owed at the end of the month before is drawn as "Paid off debt" (hatched red), not as "Left over", so it
+  is not read as spare next to the smaller debt below the line. The tooltip and the table show it too.
+- The month in progress shows "Where you stand": what is owed now (overdraft in use and card balances) and
+  that plus what is still to come. The still-to-come line counts the debt paid off before saying what is left.
+
 ## 0.9.1 (2026-12-15)
 
 - The AI assistant sees what is owed. `get_spending_summary` adds what was owed (overdraft in use plus card

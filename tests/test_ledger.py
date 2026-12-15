@@ -399,3 +399,15 @@ def test_the_month_in_progress_shows_bills_still_due_and_card_purchases_not_in_y
     card = c["cards"][0]
     assert (card["since"], card["days"]) == ("2026-11-01", 3)           # the statement ended on 25 October
     assert card["estimate_ron"] > 0 and c["total_ron"] == round(c["bills_ron"] + card["estimate_ron"], 2)
+
+
+def test_left_over_that_paid_down_the_debt_is_not_spare():
+    from bankhub.web import data
+    owed = lambda x: {"owed_ron": x, "overdraft_ron": x, "cards_ron": 0.0}
+    trend = [{"income_ron": 100.0, "outflow_ron": 90.0, "committed_ron": 0.0, "owed": None},
+             {"income_ron": 100.0, "outflow_ron": 120.0, "committed_ron": 0.0, "owed": owed(300.0)},
+             {"income_ron": 200.0, "outflow_ron": 100.0, "committed_ron": 0.0, "owed": owed(220.0)},   # 80 of 100 went to debt
+             {"income_ron": 200.0, "outflow_ron": 100.0, "committed_ron": 30.0, "owed": owed(50.0)},   # capped at what was left
+             {"income_ron": 100.0, "outflow_ron": 50.0, "committed_ron": 0.0, "owed": owed(70.0)}]    # the debt grew
+    data.paid_down(trend)
+    assert [t["paid_down_ron"] for t in trend] == [0.0, 0.0, 80.0, 70.0, 0.0]

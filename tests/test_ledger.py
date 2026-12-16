@@ -411,3 +411,17 @@ def test_left_over_that_paid_down_the_debt_is_not_spare():
              {"income_ron": 100.0, "outflow_ron": 50.0, "committed_ron": 0.0, "owed": owed(70.0)}]    # the debt grew
     data.paid_down(trend)
     assert [t["paid_down_ron"] for t in trend] == [0.0, 0.0, 80.0, 70.0, 0.0]
+
+
+def test_money_from_a_person_given_a_spending_category_is_money_back(conn, rules):
+    sync.register_session(conn, session("Revolut", [("me", "RON", "CACC")]))
+    store(conn, "me", [tx("80", "2026-12-15", debit=False, name="Jane Example", iban="RO49AAAA1B31007593840000"),
+                       tx("90", "2026-12-15", debit=False, name="John Example", iban="RO49AAAA1B31007593840000")])
+    ledger.rebuild(conn, rules, today=date(2026, 12, 16))
+    ids = {r["amount"]: r["id"] for r in conn.execute("SELECT id, amount FROM transactions_clean")}
+    conn.executemany("INSERT INTO transaction_overrides(raw_id, category, subcategory, updated_at) VALUES (?, ?, NULL, '')",
+                     [(ids[80.0], "restaurants"), (ids[90.0], "money_in")])
+    ledger.rebuild(conn, rules, today=date(2026, 12, 16))
+    got = {r["amount"]: (r["kind"], r["category"]) for r in conn.execute("SELECT amount, kind, category FROM transactions_clean")}
+    assert got[80.0] == ("refund", "restaurants")       # nets against restaurants
+    assert got[90.0] == ("other_in", "money_in")        # still just money in

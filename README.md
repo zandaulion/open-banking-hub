@@ -180,7 +180,8 @@ From the terminal instead: `uv run bankhub auth start <bank>`, then
   month, and regular income.
 - **Activity**: every transaction; search by name or by amount (`38.68`, `>500`, `100-200`).
   Tap one to change its category, for that payment or for every payment to that payee, or to mark
-  it as a one-off.
+  it as a one-off. Money a person pays back (a share of a meal you paid) can be given the category it was
+  for, and then reduces that category.
 - **Accounts**: what you have: balances, net worth by month, credit cards and the groups' balances, with
   one line saying whether every bank is up to date. An overdraft is shown apart, never counted as yours. Tap an account to rename it or put it in a group.
 - **Settings** (⚙ on Accounts, or the sidebar on a laptop): banks, their health and Sync now; adding

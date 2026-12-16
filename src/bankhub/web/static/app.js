@@ -1187,7 +1187,10 @@ async function openTxSheet(t, onDone) {
   });
   let sheetDirty = false;
   setTimeout(showMatch, 0);
-  sheet = sheetOpen(...head, ...picker.fields,
+  // Money in from a person: a spending category makes it money back, netted against that category.
+  const backNote = isIn && t.kind !== 'income' ? h('p', { class: 'faint', style: 'margin:4px 0 8px;font-size:13px' },
+    'Paying you back for something? Choose what it was for, such as Restaurants for a share of a meal you paid: it then reduces that category. Money in › Transfer in keeps it as money in.') : '';
+  sheet = sheetOpen(...head, ...picker.fields, backNote,
     h('label', { class: 'toggle' }, scopeAll, isIn ? 'All payments from this payee (spending only)' : 'All payments to this payee (saved as one of your rules)'),
     matchBox,
     h('label', { class: 'toggle' }, scopeOne, 'Only this payment'),

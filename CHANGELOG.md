@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.9.3 (2026-12-16)
+
+- Money paid back by a person can count against what it paid for. Give a transfer in a spending category
+  (Restaurants for a friend's share of a meal you paid) and it nets against that category, like a shop's
+  refund, instead of sitting in Other money in. Money in, income, transfers and refunds keep it as money in.
+
 ## 0.9.2 (2026-12-15)
 
 - The monthly chart no longer counts money twice. The part of a month's left-over that paid down what was

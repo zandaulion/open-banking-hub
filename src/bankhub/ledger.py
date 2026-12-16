@@ -19,6 +19,8 @@ CLEAN_COLUMNS = (
     "status", "merchant", "counterparty_type", "category", "subcategory", "is_internal_transfer", "is_recurring",
     "kind", "is_one_off",
 )
+# Categories that keep money in as money in when chosen by hand; any other one makes it money back.
+NOT_MONEY_BACK = frozenset({"money_in", "income", "transfers", "transfers_out", "refunds", "uncategorized"})
 ONE_OFF_RON = 50_000          # default; BANKHUB_ONE_OFF_RON overrides
 MIN_REGULAR_INCOME_RON = 100  # smaller regular credits (a friend's metro money) are not "income"
 
@@ -167,6 +169,10 @@ def rebuild(conn: sqlite3.Connection, rules: Rules, today: date | None = None,
                 c.merchant, c.counterparty_type = o["merchant"], "merchant"
             if o["category"]:
                 c.category, c.subcategory = o["category"], o["subcategory"]
+                # Money in given a spending category by hand is money back (a friend's share of a meal):
+                # it nets against that category, like a shop's refund.
+                if c.kind == "other_in" and r["amount_minor"] > 0 and o["category"] not in NOT_MONEY_BACK:
+                    c.kind = "refund"
         amount = r["amount_minor"] / 100
         amount_ron = rates.to_ron(amount, r["currency"], r["booking_date"])
         # One-off: very large, or marked by hand. It keeps its category but stays out of regular totals.

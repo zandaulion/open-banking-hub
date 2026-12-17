@@ -441,3 +441,23 @@ def test_parts_are_carved_out_of_the_payment_and_never_from_money_in(conn, rules
     got = [(r["raw_id"] == atm, r["amount"], r["amount_ron"], r["category"]) for r in rows]
     assert sorted(got) == sorted([(True, -400.0, -400.0, "home"), (True, -300.0, -300.0, "education"),
                                   (True, -300.0, -300.0, "cash"), (False, 300.0, 300.0, "money_in")])
+
+
+def test_a_card_repayment_since_the_statement_brings_down_what_is_owed(conn, rules):
+    import json
+    from bankhub import statements
+    from statement_fixture import statement
+    sync.register_session(conn, session("BRD", [("cur", "RON", "CACC")]))
+    store(conn, "cur", [tx("10", f"2026-{m:02d}-{d:02d}") for m in (10, 11) for d in range(1, 7)])
+    conn.execute("INSERT INTO balance_snapshots(account_id, fetched_at, balance_type, amount_minor, currency)"
+                 " SELECT id, '2026-11-20T06:00:00+00:00', 'OTHR', 100000, 'RON' FROM accounts")
+    statements.store_statement(conn, statements.parse_brd_card(statement("RO00TEST0000000000000001")))
+    card_iban = json.loads(conn.execute("SELECT own_ibans FROM accounts WHERE source = 'statement'").fetchone()[0])[0]
+    # Paid 3,000 to the card on 28 October, after its statement of 25 October.
+    store(conn, "cur", [tx("3000", "2026-10-28", name="Card", iban=card_iban)])
+    ledger.rebuild(conn, rules, today=date(2026, 11, 20))
+    assert conn.execute("SELECT kind FROM transactions_clean WHERE round(amount) = -3000").fetchone()[0] == "internal"
+    ends = {"2026-10": "2026-10-31", "before": "2026-10-27"}
+    owed = queries.owed_history(conn, ends, today=date(2026, 11, 20))
+    assert owed["before"]["cards_ron"] == 9849.84                   # the statement, before the payment
+    assert owed["2026-10"]["cards_ron"] == round(9849.84 - 3000, 2)  # counted once, not twice

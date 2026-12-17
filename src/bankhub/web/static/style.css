@@ -121,12 +121,15 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 .chart .bar.left { fill: url(#left-hatch); }   /* income not spent: hatched green, the mirror of the red "over" */
 .chart .hatch-bg { fill: color-mix(in srgb, var(--down) 18%, transparent); }
 .chart .hatch-line { stroke: var(--down); stroke-width: 2; }
+.chart .bar.unused { fill: url(#unused-hatch); }   /* left while still owing: not spare */
+.chart .unused-bg { fill: color-mix(in srgb, var(--text-muted) 16%, transparent); }
+.chart .unused-line { stroke: var(--text-muted); stroke-width: 2; }
 .chart .bar.paid { fill: url(#paid-hatch); }   /* left over that paid off earlier debt: not spare */
 .chart .paid-bg { fill: color-mix(in srgb, var(--up) 22%, transparent); }
 .chart .paid-line { stroke: var(--up); stroke-width: 2; }
 .chart .bar.spent { fill: var(--accent); }
 .chart .bar.over { fill: var(--up); }
-.chart .bar.left.partial, .chart .bar.paid.partial, .chart .bar.spent.partial, .chart .bar.over.partial { stroke: var(--text-muted); stroke-width: 1.2; stroke-dasharray: 3 2; }
+.chart .bar.left.partial, .chart .bar.unused.partial, .chart .bar.paid.partial, .chart .bar.spent.partial, .chart .bar.over.partial { stroke: var(--text-muted); stroke-width: 1.2; stroke-dasharray: 3 2; }
 .chart .bar.spent.partial { fill: color-mix(in srgb, var(--accent) 45%, transparent); }
 .chart .income-line { stroke: var(--text-primary); stroke-width: 2; }
 /* Still to come in the month in progress: an outline on top of what was spent, never a fill. */
@@ -144,6 +147,7 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 .legend span { display: inline-flex; align-items: center; gap: 5px; }
 .legend .sw { display: inline-block; width: 12px; height: 10px; border-radius: 2px; }
 .legend .sw.left { background: repeating-linear-gradient(45deg, var(--down) 0 2px, color-mix(in srgb, var(--down) 18%, transparent) 2px 5px); }
+.legend .sw.unused { background: repeating-linear-gradient(45deg, var(--text-muted) 0 2px, color-mix(in srgb, var(--text-muted) 16%, transparent) 2px 5px); }
 .legend .sw.paid { background: repeating-linear-gradient(-45deg, var(--up) 0 2px, color-mix(in srgb, var(--up) 22%, transparent) 2px 5px); }
 .legend .sw.spent { background: var(--accent); }
 .legend .sw.over { background: var(--up); }

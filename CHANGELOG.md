@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.10.1 (2026-12-17)
+
+- Money left in a month that still ends owing is drawn grey, "Not used for debt yet", not green. Green
+  "Left over" is kept for months that end with nothing owed, when the money really is spare. The tooltip
+  and the still-to-come line say the same.
+- A payment to a credit card added from statements counts against what is owed on it straight away. Until
+  now the card kept its last statement's figure until the next statement, so a repayment was counted twice:
+  gone from the paying account and still owed on the card. That made a month look better off than it was
+  ("left over" instead of "paid off debt"). The payment is recognised by the card's own IBAN.
+
 ## 0.10.0 (2026-12-17)
 
 - Categories are colour coded. Eight colour groups (Home & bills, Food, Getting around, Shopping, Kids &

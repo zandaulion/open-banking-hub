@@ -234,7 +234,7 @@ def test_app_start_applies_pending_migrations(tmp_path):
     cols = [r[1] for r in new.execute("PRAGMA table_info(accounts)")]
     assert {"display_name", "group_id", "source", "backfill_until"} <= set(cols)
     tables = {r[0] for r in new.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    assert {"account_groups", "card_statements", "card_plans", "statement_formats", "transaction_splits"} <= tables
+    assert {"account_groups", "card_statements", "card_plans", "statement_formats", "transaction_splits", "card_repayments"} <= tables
     assert "raw_id" in [r[1] for r in new.execute("PRAGMA table_info(transactions_clean)")]
 
 

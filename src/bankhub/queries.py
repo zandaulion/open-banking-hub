@@ -317,11 +317,21 @@ def _values_at(conn: sqlite3.Connection, ends: dict[str, str], rates: RateTable,
             continue
         if acc["source"] == "statement" and acc["cash_account_type"] == "CARD":
             first_card = snaps[0]["fetched_at"][:7]
+            # Payments to the card since a statement bring down what it says is owed until the next one.
+            paid = conn.execute(
+                f"""SELECT c.booking_date, -c.amount_ron AS ron, c.status FROM card_repayments r
+                    JOIN transactions_clean c ON c.id = r.clean_id WHERE r.card_account_id = ?
+                      AND c.status IN ({"'booked', 'pending'" if pending else "'booked'"})""", (acc["id"],)).fetchall()
             values = {}
             for k, end in ends.items():
                 known = [x for x in snaps if x["fetched_at"][:10] <= end]
-                values[k] = (rates.to_ron(known[-1]["amount_minor"] / 100, known[-1]["currency"], end) or 0.0) \
-                    if end[:7] >= first_card and known else None
+                if not (end[:7] >= first_card and known):
+                    values[k] = None
+                    continue
+                since = known[-1]["fetched_at"][:10]
+                owed = rates.to_ron(known[-1]["amount_minor"] / 100, known[-1]["currency"], end) or 0.0
+                # Never past zero: a payment larger than the statement is a credit the next statement shows.
+                values[k] = min(0.0, owed + sum(p["ron"] or 0 for p in paid if since < p["booking_date"] <= end))
             out.append((acc, True, values))
             continue
         latest = conn.execute(f"SELECT fetched_at, amount_minor, currency FROM balance_snapshots"

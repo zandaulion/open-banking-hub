@@ -4,6 +4,7 @@ This is the privacy boundary. transactions_clean holds only allowlisted fields;
 a counterparty is named only when it matched a known merchant rule.
 """
 
+import json
 import sqlite3
 from dataclasses import dataclass
 from datetime import date
@@ -32,6 +33,24 @@ class Classification:
     category: str
     subcategory: str | None
     kind: str = "spending"   # spending | refund | income | other_in | internal
+
+
+def _card_repayments(conn: sqlite3.Connection, rows, meta: dict[int, dict]) -> list[tuple[int, int]]:
+    """Money sent from an own account to a credit card that is added from statements (its IBAN is the
+    card's): (clean id, card account id)."""
+    cards: dict[str, int] = {}
+    for acc in conn.execute("SELECT id, own_ibans FROM accounts WHERE source = 'statement' AND cash_account_type = 'CARD'"):
+        for iban in json.loads(acc["own_ibans"] or "[]"):
+            cards[iban.replace(" ", "").upper()] = acc["id"]
+    if not cards:
+        return []
+    out = []
+    for r in rows:
+        card = cards.get((r["counterparty_iban"] or "").replace(" ", "").upper())
+        row = meta.get(r["id"])
+        if card and row and r["amount_minor"] < 0 and r["account_id"] != card and row["kind"] == "internal":
+            out.append((r["id"], card))
+    return out
 
 
 def _split_parts(conn: sqlite3.Connection, meta: dict[int, dict]) -> list[dict]:
@@ -241,9 +260,12 @@ def rebuild(conn: sqlite3.Connection, rules: Rules, today: date | None = None,
             meta[i]["is_recurring"] = 1
 
     clean += _split_parts(conn, meta)
+    repayments = _card_repayments(conn, rows, meta)
 
     with transaction(conn):
         transfers.store_pairs(conn, found.pairs)
+        conn.execute("DELETE FROM card_repayments")
+        conn.executemany("INSERT INTO card_repayments(clean_id, card_account_id) VALUES (?, ?)", repayments)
         conn.execute("DELETE FROM transactions_clean")
         conn.executemany(f"INSERT INTO transactions_clean({', '.join(CLEAN_COLUMNS)}) VALUES "
                          f"({', '.join('?' * len(CLEAN_COLUMNS))})",

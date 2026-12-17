@@ -106,7 +106,9 @@ statement's own totals and reports a mismatch as a warning.
 - **Credit card the bank does not share:** an account of its own (`source = 'statement'`, a placeholder
   consent so the sync never touches it), with `card_statements` (owed, limit, due date) and `card_plans`
   (instalment plans). What is owed is a negative balance reported apart from the total. A repayment names
-  the paying IBAN, so it is a transfer between own accounts.
+  the paying IBAN, so it is a transfer between own accounts. A payment sent to the card's IBAN after its
+  latest statement is recorded in `card_repayments` by the rebuild and taken off what that statement says is
+  owed, until the next statement includes it.
 
 Statement files are never stored: only the lines and figures read from them.
 
@@ -191,7 +193,9 @@ and its own `web.db` for invitations and devices.
 - **Paid off debt:** a month's left-over and the smaller debt below the line are the same money, so the part
   of what was left that matches the drop in what was owed since the month before (`data.paid_down`, capped at
   what was left after what is still to come) is drawn apart as "paid off debt", not as "left over". The month
-  in progress also says where you stand: what is owed now, and that plus what is still to come.
+  in progress also says where you stand: what is owed now, and that plus what is still to come. What is left
+  after that is green only in a month that ends owing nothing; while a debt remains it is grey, "not used
+  for debt yet", since it is best spent on that debt.
 - **Layouts:** one set of screens. Below 900 px it is the phone layout (bottom tabs, sheets). From 900 px a
   sidebar, cards in columns and per-screen grids (`main#view[data-layout]` in `style.css`); lists open their
   details in a side panel instead of a sheet. Charts are drawn to the width of their card (`fitPx`), so

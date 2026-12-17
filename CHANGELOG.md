@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## 0.10.0 (2026-12-17)
+
+- Categories are colour coded. Eight colour groups (Home & bills, Food, Getting around, Shopping, Kids &
+  school, Fun & subscriptions, Loans, taxes & fees, Health) give each category a colour that stays the same
+  every month; cash, transfers to people and anything unsorted stay grey. Month shows a dot and a coloured
+  bar for each category and a "where it went" strip by group; Activity shows the dot. Settings › Categories
+  › Colours moves a category to another group (kept in your rules file as `category_groups`). The colours
+  were checked for colour-blind separation in light and dark mode, and every colour sits beside its name.
+- Split a payment into parts. Cash from an ATM spent on several things, or a shop that sold groceries and
+  a lamp: open the payment in Activity, tap Split, and give each part an amount, a category and, if you
+  like, a note. Each part counts in its own category; whatever the parts do not cover stays as the payment
+  was (cash stays cash). Parts count on the payment's day. Notes stay in the owner's app: the redacted
+  ledger and the AI assistant never see them. The full export has them, in `split_note`.
+- A blocked payment that settles under a new reference keeps what you did to it (its category, its
+  split), when the settled payment has the same amount within a week.
+
 ## 0.9.3 (2026-12-16)
 
 - Money paid back by a person can count against what it paid for. Give a transfer in a spending category

@@ -98,14 +98,14 @@ def _incomplete(conn, start: date, end: date) -> list[dict]:
 
 def _worth_a_look(conn, start: date, end: date) -> list[dict]:
     week = [dict(r) for r in conn.execute(
-        f"""SELECT c.id, c.booking_date, c.amount_ron, {PAYEE} AS payee, c.counterparty_type
-            FROM transactions_clean c JOIN transactions_raw t ON t.id = c.id
+        f"""SELECT c.id, c.raw_id, c.booking_date, c.amount_ron, {PAYEE} AS payee, c.counterparty_type
+            FROM transactions_clean c JOIN transactions_raw t ON t.id = c.raw_id
             WHERE {data.BOOKED} AND c.kind = 'spending' AND {SYNCED} AND c.booking_date BETWEEN ? AND ?
             ORDER BY c.booking_date""", (start.isoformat(), end.isoformat()))]
     out, seen = [], set()
     for p in week:
         before = [r[0] for r in conn.execute(
-            f"""SELECT -c.amount_ron FROM transactions_clean c JOIN transactions_raw t ON t.id = c.id
+            f"""SELECT -c.amount_ron FROM transactions_clean c JOIN transactions_raw t ON t.id = c.raw_id
                 WHERE {data.BOOKED} AND c.kind = 'spending' AND {PAYEE} = ? AND c.booking_date < ?
                       AND c.booking_date >= ?""",
             (p["payee"], start.isoformat(), (start - timedelta(days=183)).isoformat()))]
@@ -114,13 +114,13 @@ def _worth_a_look(conn, start: date, end: date) -> list[dict]:
             out.append({"kind": "bigger", "payee": p["payee"], "date": p["booking_date"], "amount_ron": round(amount, 2),
                         "usual_ron": round(median(before), 2)})
         elif not before and amount >= 300 and not conn.execute(
-                f"""SELECT 1 FROM transactions_clean c JOIN transactions_raw t ON t.id = c.id
+                f"""SELECT 1 FROM transactions_clean c JOIN transactions_raw t ON t.id = c.raw_id
                     WHERE {PAYEE} = ? AND c.booking_date < ? LIMIT 1""", (p["payee"], start.isoformat())).fetchone():
             out.append({"kind": "new", "payee": p["payee"], "date": p["booking_date"], "amount_ron": round(amount, 2)})
         # The same amount to the same payee on the same or the next day: perhaps charged twice.
-        twin = next((q for q in week if q["id"] != p["id"] and q["payee"] == p["payee"] and q["amount_ron"] == p["amount_ron"]
+        twin = next((q for q in week if q["raw_id"] != p["raw_id"] and q["payee"] == p["payee"] and q["amount_ron"] == p["amount_ron"]
                      and 0 <= (date.fromisoformat(q["booking_date"]) - date.fromisoformat(p["booking_date"])).days <= 1
-                     and q["id"] > p["id"]), None)
+                     and q["raw_id"] > p["raw_id"]), None)
         if twin and amount >= 20 and (p["payee"], amount) not in seen:
             seen.add((p["payee"], amount))
             out.append({"kind": "twice", "payee": p["payee"], "date": twin["booking_date"], "amount_ron": round(amount, 2)})

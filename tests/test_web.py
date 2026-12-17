@@ -234,7 +234,8 @@ def test_app_start_applies_pending_migrations(tmp_path):
     cols = [r[1] for r in new.execute("PRAGMA table_info(accounts)")]
     assert {"display_name", "group_id", "source", "backfill_until"} <= set(cols)
     tables = {r[0] for r in new.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    assert {"account_groups", "card_statements", "card_plans", "statement_formats"} <= tables
+    assert {"account_groups", "card_statements", "card_plans", "statement_formats", "transaction_splits"} <= tables
+    assert "raw_id" in [r[1] for r in new.execute("PRAGMA table_info(transactions_clean)")]
 
 
 def test_suggestions_keep_the_product():
@@ -468,3 +469,54 @@ def test_sort_offers_a_name_for_shops_only(cfg, conn, rules):
     items = {i["example"]: i for i in _device(cfg).get("/api/inbox").json()["items"]}
     assert items["Zarvex Exemplu Srl"]["name"] == "Zarvex Exemplu"
     assert all(i["name"] is None for i in items.values() if i["bank_transfer"])
+
+
+def test_split_a_payment_into_parts(cfg):
+    app = _device(cfg)
+    lidl = _ids(app)["Lidl"]
+    body = {"parts": [{"amount": 20, "category": "home", "subcategory": "improvements", "note": "paint"},
+                      {"amount": 15.2, "category": "education", "note": None}]}
+    assert app.put(f"/api/transactions/{lidl['id']}/split", json=body, headers=H).status_code == 200
+    rows = [t for t in app.get("/api/transactions").json()["transactions"] if t["raw_id"] == lidl["id"]]
+    got = sorted((t["amount"], t["category"], t["note"], t["is_part"]) for t in rows)
+    assert got == [(-20.0, "home", "paint", 1), (-15.2, "education", None, 1), (-10.0, "groceries", None, 0)]
+    # A part opens the split of the payment it came from.
+    part = next(t for t in rows if t["is_part"])
+    split = app.get(f"/api/transactions/{part['id']}/split").json()
+    assert split["id"] == lidl["id"] and split["total"] == 45.2 and len(split["parts"]) == 2
+    # The notes are the owner's own: they never reach the redacted ledger the MCP server reads.
+    from bankhub import db, ledger
+    with db.connect_readonly(cfg.core.db_path) as conn:
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(transactions_clean)")]
+        assert "note" not in cols and set(cols) >= set(ledger.CLEAN_COLUMNS)
+        assert conn.execute("SELECT round(sum(amount), 2) FROM transactions_clean WHERE raw_id = ?",
+                            (lidl["id"],)).fetchone()[0] == -45.2       # nothing counted twice
+    too_much = {"parts": [{"amount": 50, "category": "home"}]}
+    assert app.put(f"/api/transactions/{lidl['id']}/split", json=too_much, headers=H).status_code == 400
+    # Taking every part away gives the payment back whole.
+    assert app.put(f"/api/transactions/{lidl['id']}/split", json={"parts": []}, headers=H).status_code == 200
+    assert _ids(app)["Lidl"]["amount"] == -45.2 and _ids(app)["Lidl"]["parts"] == 0
+
+
+def test_a_payment_split_whole_shows_only_its_parts(cfg):
+    app = _device(cfg)
+    lidl = _ids(app)["Lidl"]
+    body = {"parts": [{"amount": 45.2, "category": "home"}]}
+    app.put(f"/api/transactions/{lidl['id']}/split", json=body, headers=H)
+    rows = [t for t in app.get("/api/transactions").json()["transactions"] if t["raw_id"] == lidl["id"]]
+    assert [(t["amount"], t["category"], t["is_part"]) for t in rows] == [(-45.2, "home", 1)]
+
+
+def test_categories_have_colour_groups_the_owner_can_change(cfg):
+    app = _device(cfg)
+    o = app.get("/api/overview").json()
+    assert [g["id"] for g in o["colour_groups"]][:2] == ["home", "food"]
+    assert o["category_groups"]["groceries"] == "food"
+    r = app.put("/api/category_groups", json={"category": "groceries", "group": "home"}, headers=H)
+    assert r.status_code == 200 and r.json()["category_groups"]["groceries"] == "home"
+    assert "category_groups" in rules_edit.load(cfg.core.rules_path)
+    # Back to the default leaves nothing behind in the owner's rules file.
+    app.put("/api/category_groups", json={"category": "groceries", "group": "food"}, headers=H)
+    assert "category_groups" not in rules_edit.load(cfg.core.rules_path)
+    assert app.put("/api/category_groups", json={"category": "groceries", "group": "red"}, headers=H).status_code == 400
+    assert app.get("/api/rules").json()["category_groups"]["groceries"] == "food"

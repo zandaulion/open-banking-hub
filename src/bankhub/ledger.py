@@ -17,7 +17,7 @@ from .rules import Rules
 CLEAN_COLUMNS = (
     "id", "account_alias", "booking_date", "value_date", "amount", "currency", "amount_ron", "direction",
     "status", "merchant", "counterparty_type", "category", "subcategory", "is_internal_transfer", "is_recurring",
-    "kind", "is_one_off",
+    "kind", "is_one_off", "raw_id",
 )
 # Categories that keep money in as money in when chosen by hand; any other one makes it money back.
 NOT_MONEY_BACK = frozenset({"money_in", "income", "transfers", "transfers_out", "refunds", "uncategorized"})
@@ -32,6 +32,34 @@ class Classification:
     category: str
     subcategory: str | None
     kind: str = "spending"   # spending | refund | income | other_in | internal
+
+
+def _split_parts(conn: sqlite3.Connection, meta: dict[int, dict]) -> list[dict]:
+    """Rows for the parts of payments split by hand. Each part is carved out of its payment, which keeps
+    what the parts do not cover; a part's id is minus the split's id, and raw_id points at the payment.
+    Only money out that is not a transfer between own accounts can be split; parts that no longer fit
+    (the bank changed the amount) are ignored rather than counted twice."""
+    parts: list[dict] = []
+    by_raw: dict[int, list] = {}
+    for sp in conn.execute("SELECT * FROM transaction_splits ORDER BY raw_id, position, id"):
+        by_raw.setdefault(sp["raw_id"], []).append(sp)
+    for raw_id, splits in by_raw.items():
+        row = meta.get(raw_id)
+        if not row or row["amount"] >= 0 or row["is_internal_transfer"] or row["kind"] == "dependent":
+            continue
+        total_minor = round(-row["amount"] * 100)
+        if sum(sp["amount_minor"] for sp in splits) > total_minor:
+            continue
+        share_ron = (row["amount_ron"] / row["amount"]) if row["amount_ron"] is not None and row["amount"] else None
+        for sp in splits:
+            amount = -sp["amount_minor"] / 100
+            parts.append({**row, "id": -sp["id"], "raw_id": raw_id, "amount": amount,
+                          "amount_ron": round(amount * share_ron, 2) if share_ron is not None else None,
+                          "category": sp["category"], "subcategory": sp["subcategory"], "is_recurring": 0})
+            row["amount"] = round(row["amount"] - amount, 2)
+            if share_ron is not None:
+                row["amount_ron"] = round(row["amount"] * share_ron, 2)
+    return parts
 
 
 def classify(row: sqlite3.Row, rules: Rules, internal: bool) -> Classification:
@@ -181,7 +209,7 @@ def rebuild(conn: sqlite3.Connection, rules: Rules, today: date | None = None,
             bool(flag) if flag is not None else amount_ron is not None and abs(amount_ron) >= one_off_ron)
         # A child's own payments stay visible but out of my totals.
         kind = "dependent" if on_dependent else ("one_off" if one_off else c.kind)
-        row = {"id": r["id"], "account_alias": r["alias"], "booking_date": r["booking_date"],
+        row = {"id": r["id"], "raw_id": r["id"], "account_alias": r["alias"], "booking_date": r["booking_date"],
                "value_date": r["value_date"], "amount": amount, "currency": r["currency"],
                "amount_ron": round(amount_ron, 2) if amount_ron is not None else None,
                "direction": "debit" if amount < 0 else "credit",
@@ -211,6 +239,8 @@ def rebuild(conn: sqlite3.Connection, rules: Rules, today: date | None = None,
     for ids in out_members + in_members:
         for i in ids:
             meta[i]["is_recurring"] = 1
+
+    clean += _split_parts(conn, meta)
 
     with transaction(conn):
         transfers.store_pairs(conn, found.pairs)

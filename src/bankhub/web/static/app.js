@@ -368,6 +368,20 @@ const titleEl = document.getElementById('title');
 const actionsEl = document.getElementById('topbar-actions');
 const tabbar = document.getElementById('tabbar');
 const state = { month: thisMonth(), categories: null, scroll: {}, offline: false, usedOffline: false };
+
+// ---------------------------------------------------------------- category colours
+// Each category belongs to a colour group; colour follows the group, never the rank, so a category keeps
+// its colour every month. The map comes with the overview and the rules, and is kept for offline use.
+let catColours = (() => { try { return JSON.parse(localStorage.getItem('category_groups')) || null; } catch { return null; } })();
+function noteColours(d, fresh = false) {
+  // A month from the cache can be older than a colour changed in this session: the change wins.
+  if (!d || !d.category_groups || (state.colourChanged && !fresh)) return;
+  catColours = { map: d.category_groups, groups: d.colour_groups };
+  try { localStorage.setItem('category_groups', JSON.stringify(catColours)); } catch { /* full or private */ }
+}
+const groupOf = (cat) => (catColours && catColours.map[cat]) || 'other';
+const groupName = (g) => (catColours && (catColours.groups.find((x) => x.id === g) || {}).name) || 'Other';
+const gdot = (cat) => h('i', { class: `gdot g-${groupOf(cat)}`, 'aria-hidden': 'true' });
 // Laptop and desktop: a sidebar, cards in columns, and wide layouts for Month and Activity.
 const wide = matchMedia('(min-width: 900px)');
 // The inner width of a card spanning `span` of the six grid columns of a wide layout (see style.css).
@@ -612,6 +626,7 @@ async function renderMonth(params) {
   const m = state.month;
   setTitle('Month');
   const d = await monthData(m);
+  noteColours(d);
   const guess = thisMonth();
   noteCurrentMonth(d.current_month);
   // Opened without a month and the guess was wrong (payday months, salary just landed): show the right one.
@@ -742,11 +757,22 @@ async function renderMonth(params) {
       ['Month', 'Income', 'Spent', 'Still to come', 'Paid off debt', 'Left', 'Owed at end', 'One-off']));
 
   const maxCat = Math.max(1, ...d.categories.map((c) => c.outflow_ron));
-  const cats = h('section', { class: 'card m-cats' }, h('h2', {}, 'By category'),
+  // Where it went: the month's spending by colour group, in the groups' fixed order, grey last.
+  const byGroup = new Map();
+  for (const c of d.categories) byGroup.set(groupOf(c.category), (byGroup.get(groupOf(c.category)) || 0) + c.outflow_ron);
+  const order = [...((catColours && catColours.groups) || []).map((g) => g.id), 'other'];
+  const shares = order.filter((g) => (byGroup.get(g) || 0) >= 1).map((g) => [g, byGroup.get(g)]);
+  const total = shares.reduce((a, [, v]) => a + v, 0);
+  const strip = shares.length > 1 ? [
+    h('div', { class: 'strip', role: 'img', 'aria-label': `Where it went: ${shares.map(([g, v]) => `${groupName(g)} ${ron(v)}`).join(', ')}` },
+      shares.map(([g, v]) => h('span', { class: `g-${g}`, title: `${groupName(g)}: ${ron(v)} (${Math.round((v / total) * 100)}%)`, style: `flex:${v} 1 0` }))),
+    h('ul', { class: 'strip-legend' }, shares.map(([g, v]) => h('li', {}, h('i', { class: `gdot g-${g}`, 'aria-hidden': 'true' }), groupName(g), h('span', { class: 'num' }, ron(v))))),
+  ] : [];
+  const cats = h('section', { class: 'card m-cats' }, h('h2', {}, 'By category'), ...strip,
     d.categories.length ? h('ul', { class: 'rows' }, d.categories.map((c) => h('li', {},
       h('button', { class: 'rowbtn', onclick: () => go('tx', { m, category: c.category }) },
-        h('div', { class: 'row-head' }, h('span', { class: 'name' }, pretty(c.category)), h('span', { class: 'amt num' }, ron(c.outflow_ron))),
-        h('div', { class: 'meter' }, h('span', { style: `width:${(c.outflow_ron / maxCat) * 100}%` })),
+        h('div', { class: 'row-head' }, h('span', { class: 'name' }, gdot(c.category), pretty(c.category)), h('span', { class: 'amt num' }, ron(c.outflow_ron))),
+        h('div', { class: 'meter' }, h('span', { class: `g-${groupOf(c.category)}`, style: `width:${(c.outflow_ron / maxCat) * 100}%` })),
         h('div', { class: 'row-sub' }, h('span', {}, `${c.n} payment${c.n === 1 ? '' : 's'}${c.refunds_ron ? ` · ${ron(c.refunds_ron)} refunded` : ''}`),
           h('span', {}, deltaSpan(pctChange(c.outflow_ron, c.previous_ron)), ` vs ${ron(c.previous_ron)}`)))))) : h('p', { class: 'muted' }, 'No spending this month.'));
 
@@ -898,6 +924,7 @@ async function renderTransactions(params) {
     const q = new URLSearchParams(clean({ month: filters.m, category: filters.category, q: filters.q, kind: filters.kind,
       account: filters.account, offset, limit: 60 }));
     const d = await api(`transactions?${q}`);
+    noteColours(d);
     if (accountChip && d.transactions.length) accountChip.textContent = `${d.transactions[0].account_name || filters.account} ✕`;
     count.textContent = `${d.total} transaction${d.total === 1 ? '' : 's'}`;
     for (const t of d.transactions) {
@@ -910,13 +937,16 @@ async function renderTransactions(params) {
       if (t.kind === 'refund') tags.push('refund');
       if (t.status === 'pending') tags.push('pending');
       if (t.overridden) tags.push('changed by you');
+      if (t.is_part) tags.push(`part of ${money(t.payment_total, t.currency)}`);
+      else if (t.parts) tags.push(`rest of ${money(t.payment_total, t.currency)} after a split`);
       const li = h('li', { class: 'tx' });
       list.append(li);
       li.append(h('button', { class: 'rowbtn', onclick: (e) => { markSelected(e); openTxSheet(t, () => refresh()).catch(fail); } },
         h('div', { class: 'row-head' }, h('span', { class: 'name' }, t.payee || '—'),
           h('span', { class: `amt num ${t.amount > 0 ? 'credit' : ''}` }, `${t.amount > 0 ? '+' : ''}${money(t.amount, t.currency)}`)),
-        t.description && t.description !== t.payee ? h('div', { class: 'desc' }, t.description) : '',
-        h('div', { class: 'row-sub' }, h('span', {}, tags.join(' · ')), h('span', {}, t.account_name || t.account_alias))));
+        t.note ? h('div', { class: 'desc' }, `“${t.note}”`)
+          : t.description && t.description !== t.payee ? h('div', { class: 'desc' }, t.description) : '',
+        h('div', { class: 'row-sub' }, h('span', {}, t.is_internal_transfer ? '' : gdot(t.category), tags.join(' · ')), h('span', {}, t.account_name || t.account_alias))));
     }
     offset += d.transactions.length;
     more.hidden = offset >= d.total;
@@ -1100,7 +1130,10 @@ function openRuleEditor(rule, categories) {
 // ---------------------------------------------------------------- recategorize a payment
 async function openTxSheet(t, onDone) {
   if (!state.categories) state.categories = (await api('rules')).categories;
+  // A part of a split payment is changed through its split.
+  if (t.is_part) return openSplitSheet(t, onDone);
   const isOwn = !!t.is_internal_transfer, isIn = t.amount > 0;
+  const canSplit = !isOwn && !isIn && t.kind !== 'dependent';
   const head = [
     h('h2', {}, t.payee || '—'),
     h('p', { class: 'muted', style: 'margin:4px 0 0' }, `${dayLabel(t.booking_date)} · ${money(t.amount, t.currency)} · ${t.account_name || t.account_alias}`),
@@ -1190,13 +1223,116 @@ async function openTxSheet(t, onDone) {
   // Money in from a person: a spending category makes it money back, netted against that category.
   const backNote = isIn && t.kind !== 'income' ? h('p', { class: 'faint', style: 'margin:4px 0 8px;font-size:13px' },
     'Paying you back for something? Choose what it was for, such as Restaurants for a share of a meal you paid: it then reduces that category. Money in › Transfer in keeps it as money in.') : '';
-  sheet = sheetOpen(...head, ...picker.fields, backNote,
+  const splitBtn = canSplit ? h('button', { class: 'btn', onclick: () => openSplitSheet(t, onDone).catch(fail) }, t.parts ? 'Change the split' : 'Split…') : '';
+  const splitNote = t.parts ? h('p', { class: 'faint', style: 'margin:4px 0 8px;font-size:13px' },
+    `Split: ${t.parts} part${t.parts === 1 ? "" : "s"} carved out of ${money(t.payment_total, t.currency)}. The category below is for what is left, ${money(-t.amount, t.currency)}.`) : '';
+  sheet = sheetOpen(...head, splitNote, ...picker.fields, backNote,
     h('label', { class: 'toggle' }, scopeAll, isIn ? 'All payments from this payee (spending only)' : 'All payments to this payee (saved as one of your rules)'),
     matchBox,
     h('label', { class: 'toggle' }, scopeOne, 'Only this payment'),
     h('label', { class: 'field' }, `One-off${t.is_one_off ? ' (it is now)' : ''}`, oneOff),
     msg,
-    h('div', { class: 'actions' }, reset, h('span', { style: 'flex:1' }), h('button', { class: 'btn', onclick: () => { sheet.close(); if (sheetDirty) onDone(); } }, 'Close'), save));
+    h('div', { class: 'actions' }, reset, splitBtn, h('span', { style: 'flex:1' }), h('button', { class: 'btn', onclick: () => { sheet.close(); if (sheetDirty) onDone(); } }, 'Close'), save));
+}
+
+// Split one payment into parts (cash from an ATM spent on several things). What the parts do not cover
+// stays with the payment, in its own category. Notes stay in this app: the AI assistant never sees them.
+async function openSplitSheet(t, onDone) {
+  if (!state.categories) state.categories = (await api('rules')).categories;
+  const sp = await api(`transactions/${t.id}/split`);
+  const cur = sp.currency;
+  const close = () => document.getElementById('sheet').close();
+  if (!sp.can_split) {
+    sheetOpen(h('h2', {}, 'Split'), h('p', { class: 'muted' }, 'Only money out can be split, and not transfers between your own accounts.'),
+      h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: close }, 'Close')));
+    return;
+  }
+  const rows = h('div', { class: 'split-parts' });
+  const rest = h('p', { class: 'split-rest', role: 'status' });
+  const msg = h('p', { class: 'muted', role: 'status' });
+  const parts = [];
+  const cents = (v) => Math.round(parseFloat(String(v).replace(',', '.')) * 100);
+  const update = () => {
+    const used = parts.reduce((a, p) => a + (cents(p.amount.value) || 0), 0);
+    const left = Math.round(sp.total * 100) - used;
+    rest.classList.toggle('over', left < 0);
+    rest.textContent = left < 0 ? `The parts are ${money(-left / 100, cur)} more than the payment.`
+      : `Stays as ${pretty(sp.rest_category)}${sp.rest_subcategory ? ` · ${pretty(sp.rest_subcategory)}` : ''}: ${money(left / 100, cur)}`;
+  };
+  const addPart = (p = {}) => {
+    const picker = categoryPicker(state.categories, p.category || '', p.subcategory || '');
+    const amount = h('input', { inputmode: 'decimal', autocomplete: 'off', placeholder: '0', value: p.amount ?? '' });
+    const note = h('input', { autocomplete: 'off', maxlength: 200, placeholder: 'optional, e.g. paint', value: p.note || '' });
+    const part = { amount, note, picker };
+    const box = h('div', { class: 'split-part' },
+      h('label', { class: 'field' }, `Amount (${cur})`, amount), ...picker.fields,
+      h('label', { class: 'field' }, 'Note, only in this app', note),
+      h('button', { class: 'btn small', onclick: () => { parts.splice(parts.indexOf(part), 1); box.remove(); update(); } }, 'Remove this part'));
+    amount.addEventListener('input', update);
+    parts.push(part);
+    rows.append(box);
+    update();
+  };
+  for (const p of sp.parts) addPart(p);
+  if (!sp.parts.length) addPart();
+  const save = h('button', { class: 'btn primary' }, 'Save');
+  const send = async (list, button) => {
+    button.disabled = true; msg.textContent = 'Saving and re-sorting…';
+    try {
+      await api(`transactions/${sp.id}/split`, { method: 'PUT', body: { parts: list } });
+      close(); onDone();
+    } catch (e) { msg.textContent = e.message; button.disabled = false; }
+  };
+  save.addEventListener('click', () => {
+    const list = [];
+    for (const p of parts) {
+      const v = p.picker.value(), c = cents(p.amount.value);
+      if (!c || c <= 0) { msg.textContent = 'Each part needs an amount.'; return; }
+      if (!v.category) { msg.textContent = 'Each part needs a category.'; return; }
+      list.push({ amount: c / 100, ...v, note: p.note.value.trim() || null });
+    }
+    send(list, save);
+  });
+  const unsplit = sp.parts.length ? h('button', { class: 'btn' }, 'Undo the split') : '';
+  if (unsplit) unsplit.addEventListener('click', () => send([], unsplit));
+  sheetOpen(
+    h('h2', {}, `Split ${t.payee || 'this payment'}`),
+    h('p', { class: 'muted', style: 'margin:4px 0 0' }, `${dayLabel(sp.booking_date)} · ${money(-sp.total, cur)}`),
+    h('p', { class: 'faint', style: 'margin:6px 0 10px;font-size:13px' },
+      'Give each part what it paid for. Whatever the parts do not cover stays as it is. Parts count on the day of the payment.'),
+    rows,
+    h('button', { class: 'btn small', onclick: () => addPart() }, 'Add a part'),
+    rest, msg,
+    h('div', { class: 'actions' }, unsplit, h('span', { style: 'flex:1' }), h('button', { class: 'btn', onclick: close }, 'Close'), save));
+}
+// Which colour group each category is in. A change is kept in the owner's rules file.
+async function openColoursSheet() {
+  const r = await api('rules');
+  noteColours(r);
+  const groups = [...r.colour_groups, { id: 'other', name: 'Other (grey)' }];
+  const msg = h('p', { class: 'muted', role: 'status' });
+  const cats = Object.keys(r.category_groups).sort((a, b) => pretty(a).localeCompare(pretty(b)));
+  const rows = cats.map((c) => {
+    const dot = gdot(c);
+    const sel = h('select', { 'aria-label': `Colour group for ${pretty(c)}` },
+      groups.map((g) => h('option', { value: g.id, selected: g.id === r.category_groups[c] }, g.name)));
+    sel.addEventListener('change', async () => {
+      sel.disabled = true; msg.textContent = 'Saving…';
+      try {
+        noteColours(await api('category_groups', { method: 'PUT', body: { category: c, group: sel.value } }), true);
+        dot.className = `gdot g-${groupOf(c)}`;
+        msg.textContent = `${pretty(c)} is now in ${groupName(groupOf(c))}.`;
+        state.colourChanged = true;
+      } catch (e) { msg.textContent = e.message; }
+      sel.disabled = false;
+    });
+    return h('li', { class: 'colour-row' }, h('span', { class: 'name' }, dot, pretty(c)), sel);
+  });
+  const sheet = sheetOpen(h('h2', {}, 'Category colours'),
+    h('p', { class: 'faint', style: 'margin:4px 0 10px;font-size:13px' },
+      'Categories in the same group share a colour, in Month and in Activity. Cash, transfers to people and anything not sorted stay grey: they do not say what the money bought.'),
+    h('ul', { class: 'rows colour-rows' }, rows), msg,
+    h('div', { class: 'actions' }, h('span', { style: 'flex:1' }), h('button', { class: 'btn', onclick: () => sheet.close() }, 'Close')));
 }
 function titleCase(s) { return s.replace(/\b\w/g, (c) => c.toUpperCase()); }
 
@@ -1851,7 +1987,8 @@ async function renderSettings(params) {
   const categories = h('section', { class: 'card' }, h('h2', {}, 'Categories'),
     h('p', { class: 'faint', style: 'margin:-4px 0 10px;font-size:13px' }, 'Your own rules are checked before the built-in ones. Change one, and everything is sorted again.'),
     h('div', { class: 'chips' }, h('button', { class: 'btn', onclick: () => go('rules') }, 'My rules'),
-      h('button', { class: 'btn', onclick: () => go('inbox') }, 'Payees to sort')));
+      h('button', { class: 'btn', onclick: () => go('inbox') }, 'Payees to sort'),
+      h('button', { class: 'btn', onclick: () => openColoursSheet().catch(fail) }, 'Colours')));
   const yourData = h('section', { class: 'card' }, h('h2', {}, 'Your data'),
     h('p', { class: 'faint', style: 'margin:-4px 0 10px;font-size:13px' }, 'Download everything to this device. The files include names and descriptions, so keep them private.'),
     h('div', { class: 'chips' },

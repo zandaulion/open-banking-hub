@@ -102,6 +102,28 @@ def requests_last_24h(conn: sqlite3.Connection, account_id: int) -> int:
         (account_id, since)).fetchone()[0]
 
 
+def _carry_over(conn: sqlite3.Connection, account_id: int, pending_id: int, seen: set[int]) -> None:
+    """A blocked payment that settled under a new reference keeps what the owner did to it (its category,
+    its split): moved to the settled payment with the same amount within a week, if that has none yet."""
+    p = conn.execute("SELECT amount_minor, booking_date FROM transactions_raw WHERE id=?", (pending_id,)).fetchone()
+    if not p or not p["booking_date"]:
+        return
+    has_own = conn.execute("SELECT 1 FROM transaction_overrides WHERE raw_id=? UNION ALL"
+                           " SELECT 1 FROM transaction_splits WHERE raw_id=?", (pending_id, pending_id)).fetchone()
+    if not has_own:
+        return
+    for row in conn.execute(
+            """SELECT id FROM transactions_raw WHERE account_id=? AND status='BOOK' AND amount_minor=?
+                 AND julianday(booking_date) - julianday(?) BETWEEN 0 AND 7
+                 AND id NOT IN (SELECT raw_id FROM transaction_overrides)
+                 AND id NOT IN (SELECT raw_id FROM transaction_splits)
+               ORDER BY booking_date, id""", (account_id, p["amount_minor"], p["booking_date"])):
+        if row["id"] in seen:
+            conn.execute("UPDATE transaction_overrides SET raw_id=? WHERE raw_id=?", (row["id"], pending_id))
+            conn.execute("UPDATE transaction_splits SET raw_id=? WHERE raw_id=?", (row["id"], pending_id))
+            return
+
+
 def _store_transactions(conn: sqlite3.Connection, account_id: int, txs: list[dict],
                         prune_pending: bool = True) -> int:
     institution, currency = conn.execute("SELECT institution, currency FROM accounts WHERE id=?", (account_id,)).fetchone()
@@ -144,6 +166,7 @@ def _store_transactions(conn: sqlite3.Connection, account_id: int, txs: list[dic
         if twin:
             conn.execute("UPDATE OR IGNORE transaction_overrides SET raw_id=? WHERE raw_id=?", (row_id, twin[0]))
             conn.execute("DELETE FROM transaction_overrides WHERE raw_id=?", (twin[0],))
+            conn.execute("UPDATE transaction_splits SET raw_id=? WHERE raw_id=?", (row_id, twin[0]))
             conn.execute("DELETE FROM transfer_pairs WHERE debit_id=? OR credit_id=?", (twin[0], twin[0]))
             conn.execute("DELETE FROM transactions_raw WHERE id=?", (twin[0],))
             new -= 1                     # it was already counted when the statement added it
@@ -152,6 +175,7 @@ def _store_transactions(conn: sqlite3.Connection, account_id: int, txs: list[dic
         [r[0] for r in conn.execute("SELECT id FROM transactions_raw WHERE account_id=? AND status='PDNG'",
                                     (account_id,)) if r[0] not in seen]
     for raw_id in stale:
+        _carry_over(conn, account_id, raw_id, seen)
         conn.execute("DELETE FROM transaction_overrides WHERE raw_id=?", (raw_id,))
         conn.execute("DELETE FROM transfer_pairs WHERE debit_id=? OR credit_id=?", (raw_id, raw_id))
         conn.execute("DELETE FROM transactions_raw WHERE id=?", (raw_id,))

@@ -33,7 +33,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
-from .. import fx, ledger, mcp_auth, sync
+from .. import category_groups, fx, ledger, mcp_auth, sync
 from ..config import Config, _read_env_file, load_config
 from ..db import connect, connect_readonly, transaction, utcnow
 from .. import statements
@@ -134,6 +134,22 @@ class Recategorize(BaseModel):
     subcategory: str | None = None
     pattern: str | None = None   # the match text the owner chose; a narrower one makes a new rule
     name: str | None = None
+
+
+class CategoryGroup(BaseModel):
+    category: str
+    group: str
+
+
+class SplitPart(BaseModel):
+    amount: float                 # in the payment's currency, positive
+    category: str
+    subcategory: str | None = None
+    note: str | None = None       # the owner's own words; kept out of the redacted ledger
+
+
+class Split(BaseModel):
+    parts: list[SplitPart]
 
 
 class PushSubscription(BaseModel):
@@ -302,7 +318,9 @@ def create_app(cfg: WebConfig) -> FastAPI:
         if month and not MONTH.match(month):
             raise HTTPException(400, "month must be YYYY-MM")
         with ro() as conn:
-            return data.overview(conn, month or data.months(conn).name(date.today()))
+            out = data.overview(conn, month or data.months(conn).name(date.today()))
+            out.update(groups_of(conn))
+            return out
 
     @app.get("/api/transactions")
     def transactions(month: str | None = None, category: str | None = None, q: str | None = None,
@@ -311,9 +329,11 @@ def create_app(cfg: WebConfig) -> FastAPI:
         if month and not MONTH.match(month):
             raise HTTPException(400, "month must be YYYY-MM")
         with ro() as conn:
-            return data.transactions(conn, month=month, category=category, q=q, account=account,
-                                     include_internal=include_internal, kind=kind, limit=limit,
-                                     offset=max(0, offset))
+            out = data.transactions(conn, month=month, category=category, q=q, account=account,
+                                    include_internal=include_internal, kind=kind, limit=limit,
+                                    offset=max(0, offset))
+            out.update(groups_of(conn))
+            return out
 
     @app.get("/api/recurring")
     def recurring(dev: dict = Depends(device)):
@@ -540,6 +560,32 @@ def create_app(cfg: WebConfig) -> FastAPI:
         defaults = (resources.files("bankhub") / "data" / "categories.yaml").read_text()
         return sorted(set(data.category_choices(conn, defaults)) | set(data.category_choices(conn, rules_text)))
 
+    def groups_of(conn) -> dict:
+        """Each category's colour group, and the groups in their stacking order."""
+        chosen = rules_edit.load(cfg.core.rules_path).get("category_groups") or {}
+        return {"category_groups": category_groups.group_map(categories(conn), chosen),
+                "colour_groups": [{"id": k, "name": n} for k, n in category_groups.GROUPS]}
+
+    @app.put("/api/category_groups")
+    def set_category_group(body: CategoryGroup, dev: dict = Depends(device)):
+        _check_category(body.category, None)
+        if not category_groups.valid_group(body.group):
+            raise HTTPException(400, "Unknown group.")
+        with write_lock:
+            current = rules_edit.load(cfg.core.rules_path)
+            chosen = dict(current.get("category_groups") or {})
+            if body.group == category_groups.DEFAULTS.get(body.category, category_groups.OTHER):
+                chosen.pop(body.category, None)      # back to the default: nothing to remember
+            else:
+                chosen[body.category] = body.group
+            if chosen:
+                current["category_groups"] = chosen
+            else:
+                current.pop("category_groups", None)
+            rules_edit.save(cfg.core.rules_path, current)
+        with ro() as conn:
+            return groups_of(conn)
+
     @app.post("/api/inbox/rule")
     def add_rule(body: Rule, dev: dict = Depends(device)):
         _check_category(body.category, body.subcategory)
@@ -554,7 +600,8 @@ def create_app(cfg: WebConfig) -> FastAPI:
     @app.get("/api/rules")
     def list_rules(dev: dict = Depends(device)):
         with ro() as conn:
-            return {"rules": rules_edit.list_rules(conn, cfg.core.rules_path), "categories": categories(conn)}
+            return {"rules": rules_edit.list_rules(conn, cfg.core.rules_path), "categories": categories(conn),
+                    **groups_of(conn)}
 
     @app.put("/api/rules/{rule_id}")
     def edit_rule(rule_id: str, body: RuleEdit, dev: dict = Depends(device)):
@@ -664,6 +711,56 @@ def create_app(cfg: WebConfig) -> FastAPI:
         with write_lock, closing(connect(cfg.core.db_path)) as conn:
             conn.execute("UPDATE transaction_overrides SET category=NULL, subcategory=NULL WHERE raw_id=?", (tx_id,))
         return {"scope": "payee", "rule": result, "rebuilt": rebuild()}
+
+    def split_target(conn, tx_id: int):
+        """The bank payment a row belongs to (a split part leads to the payment it was carved from)."""
+        row = conn.execute(
+            """SELECT t.id, t.amount_minor, t.currency, t.booking_date, c.is_internal_transfer, c.kind
+               FROM transactions_clean c JOIN transactions_raw t ON t.id = c.raw_id WHERE c.id = ?""",
+            (tx_id,)).fetchone()
+        if not row:
+            raise HTTPException(404)
+        return row
+
+    @app.get("/api/transactions/{tx_id}/split")
+    def get_split(tx_id: int, dev: dict = Depends(device)):
+        with ro() as conn:
+            row = split_target(conn, tx_id)
+            parts = [{"amount": p["amount_minor"] / 100, "category": p["category"], "subcategory": p["subcategory"],
+                      "note": p["note"]}
+                     for p in conn.execute("SELECT * FROM transaction_splits WHERE raw_id = ? ORDER BY position, id",
+                                           (row["id"],))]
+            rest = conn.execute("SELECT category, subcategory FROM transactions_clean WHERE id = ?", (row["id"],)).fetchone()
+        return {"id": row["id"], "total": -row["amount_minor"] / 100, "currency": row["currency"],
+                "booking_date": row["booking_date"], "parts": parts,
+                "rest_category": rest["category"], "rest_subcategory": rest["subcategory"],
+                "can_split": row["amount_minor"] < 0 and not row["is_internal_transfer"] and row["kind"] != "dependent"}
+
+    @app.put("/api/transactions/{tx_id}/split")
+    def put_split(tx_id: int, body: Split, dev: dict = Depends(device)):
+        with ro() as conn:
+            row = split_target(conn, tx_id)
+        if row["amount_minor"] >= 0 or row["is_internal_transfer"] or row["kind"] == "dependent":
+            raise HTTPException(400, "Only money out can be split, and not transfers between your own accounts.")
+        if len(body.parts) > 20:
+            raise HTTPException(400, "At most 20 parts.")
+        parts = []
+        for p in body.parts:
+            _check_category(p.category, p.subcategory)
+            minor = round(p.amount * 100)
+            if minor <= 0:
+                raise HTTPException(400, "Each part needs an amount above zero.")
+            note = (p.note or "").strip()[:200] or None
+            parts.append((minor, p.category, p.subcategory, note))
+        if sum(m for m, *_ in parts) > -row["amount_minor"]:
+            raise HTTPException(400, "The parts add up to more than the payment.")
+        with write_lock, closing(connect(cfg.core.db_path)) as conn, transaction(conn):
+            conn.execute("DELETE FROM transaction_splits WHERE raw_id = ?", (row["id"],))
+            conn.executemany(
+                """INSERT INTO transaction_splits(raw_id, position, amount_minor, category, subcategory, note, updated_at)
+                   VALUES (?,?,?,?,?,?,datetime('now'))""",
+                [(row["id"], i, *p) for i, p in enumerate(parts)])
+        return {"id": row["id"], "parts": len(parts), "rebuilt": rebuild()}
 
     @app.post("/api/transactions/{tx_id}/one_off")
     def set_one_off(tx_id: int, body: OneOff, dev: dict = Depends(device)):

@@ -179,6 +179,15 @@ and its own `web.db` for invitations and devices.
   The month in progress adds what it has committed but not shown: regular payments whose next date falls in
   it and has not been paid, and an estimate of card purchases since the last statement at the card's usual
   daily rate (recurring card payments left out, so a subscription is not counted twice).
+- **Category colours:** `bankhub/category_groups.py` puts each category in one of eight groups, or grey
+  "other" for cash, transfers to people and unsorted payments. Colour follows the group, never the rank.
+  The owner's moves live in their rules file under `category_groups`. The colours (`--g-*` in `style.css`,
+  stepped separately for dark mode) passed the dataviz palette checks in stacking order; with eight hues
+  some pairs are close for colour-blind eyes, so a colour never appears without its name.
+- **Splits:** `transaction_splits` holds parts the owner carved out of a payment (amount, category, note).
+  The rebuild adds a clean row per part (id minus the split's id, `raw_id` pointing at the payment) and
+  takes the parts off the payment's own row, so totals never count anything twice. Reports join raw rows
+  on `raw_id`. Notes are never copied into `transactions_clean`, so the MCP server cannot read them.
 - **Paid off debt:** a month's left-over and the smaller debt below the line are the same money, so the part
   of what was left that matches the drop in what was owed since the month before (`data.paid_down`, capped at
   what was left after what is still to come) is drawn apart as "paid off debt", not as "left over". The month

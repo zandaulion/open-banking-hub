@@ -13,6 +13,9 @@
   --up: #b3261e;              /* spending up: text only, always with an arrow */
   --down: #1b7a3d;
   --radius: 14px;
+  /* Category colour groups, in stacking order; checked for colour-blind separation in this order. */
+  --g-home: #257de0; --g-food: #f47230; --g-getting_around: #00b894; --g-shopping: #f2a600;
+  --g-kids: #ee7fac; --g-fun: #6a4ce2; --g-debt: #b5651d; --g-health: #0097a7; --g-other: #b4b3ac;
   font: 400 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 @media (prefers-color-scheme: dark) {
@@ -27,6 +30,8 @@
     --text-muted: #96958c;
     --accent: #3987e5;
     --accent-strong: #9cc3f2;
+    --g-home: #338ced; --g-food: #e76624; --g-getting_around: #00a888; --g-shopping: #d28e05;
+    --g-kids: #e24d8b; --g-fun: #9887ef; --g-debt: #b86f30; --g-health: #17a2b8; --g-other: #5c5b56;
     --context: #4a4944;
     --up: #f28b82;
     --down: #7fd49b;
@@ -345,3 +350,34 @@ main#view { touch-action: pan-y; will-change: transform; }
 .where-you-stand { margin: 10px 0 0; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--up) 9%, transparent); border-left: 3px solid var(--up); }
 .where-you-stand p { margin: 0; font-size: 14px; }
 .where-you-stand p.faint { margin-top: 4px; font-size: 12.5px; }
+
+/* Splitting a payment into parts */
+.split-parts { display: grid; gap: 10px; }
+.split-part { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.split-part .field:first-child { margin-top: 0; }
+.btn.small { padding: 5px 12px; font-size: 13px; min-height: 32px; margin-top: 8px; }
+.split-rest { margin: 10px 0 0; font-weight: 600; }
+.split-rest.over { color: var(--up); }
+
+/* Category colour groups: a dot beside the name, the category's bar, and the month's strip. */
+.gdot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 7px; vertical-align: 1px; flex: none; background: var(--g-other); }
+.strip { display: flex; gap: 2px; height: 14px; margin: 2px 0 8px; }
+.strip > span { display: block; height: 100%; min-width: 3px; background: var(--g-other); }
+.strip > span:first-child { border-radius: 4px 0 0 4px; }
+.strip > span:last-child { border-radius: 0 4px 4px 0; }
+.strip > span:only-child { border-radius: 4px; }
+.strip-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 12px; padding: 0; list-style: none; font-size: 13px; color: var(--text-secondary); }
+.strip-legend li { display: flex; align-items: center; }
+.strip-legend .num { margin-left: 4px; color: var(--text-primary); }
+.g-home { background: var(--g-home) !important; }
+.g-food { background: var(--g-food) !important; }
+.g-getting_around { background: var(--g-getting_around) !important; }
+.g-shopping { background: var(--g-shopping) !important; }
+.g-kids { background: var(--g-kids) !important; }
+.g-fun { background: var(--g-fun) !important; }
+.g-debt { background: var(--g-debt) !important; }
+.g-health { background: var(--g-health) !important; }
+.g-other { background: var(--g-other) !important; }
+.colour-rows .colour-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; }
+.colour-rows .colour-row .name { display: flex; align-items: center; }
+.colour-rows select { max-width: 55%; }

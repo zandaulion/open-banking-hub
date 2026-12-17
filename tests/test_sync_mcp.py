@@ -64,6 +64,24 @@ def test_pending_is_replaced_when_it_settles(conn, key_path):
     assert [tuple(r) for r in rows] == [("BOOK", -1049)]
 
 
+def test_a_split_and_a_category_follow_a_blocked_payment_when_it_settles(conn, key_path):
+    sync.register_session(conn, session("Revolut", [("rev-ron", "RON", "CACC")]))
+    acc = conn.execute("SELECT * FROM accounts").fetchone()
+    first = [[tx("1000", "2026-12-16", status="PDNG", ref="atm-pending"),
+              tx("25", "2026-12-16", status="PDNG", ref="shop-pending")]]
+    sync.sync_account(conn, EnableBanking("app", key_path, transport=fake_bank(first, [])), acc, backfill=True)
+    atm, shop = (r[0] for r in conn.execute("SELECT id FROM transactions_raw ORDER BY amount_minor"))
+    conn.execute("INSERT INTO transaction_splits(raw_id, position, amount_minor, category, updated_at)"
+                 " VALUES (?, 0, 40000, 'home', '')", (atm,))
+    conn.execute("INSERT INTO transaction_overrides(raw_id, category, updated_at) VALUES (?, 'gifts', '')", (shop,))
+    settled = [[tx("1000", "2026-12-17", ref="atm-booked"), tx("25", "2026-12-18", ref="shop-booked")]]
+    sync.sync_account(conn, EnableBanking("app", key_path, transport=fake_bank(settled, [])), acc,
+                      backfill=False, force=True)
+    atm2, shop2 = (r[0] for r in conn.execute("SELECT id FROM transactions_raw WHERE status = 'BOOK' ORDER BY amount_minor"))
+    assert atm2 != atm and [tuple(r) for r in conn.execute("SELECT raw_id, amount_minor FROM transaction_splits")] == [(atm2, 40000)]
+    assert [tuple(r) for r in conn.execute("SELECT raw_id, category FROM transaction_overrides")] == [(shop2, "gifts")]
+
+
 def test_daily_budget_blocks_unattended_syncs(conn, key_path):
     sync.register_session(conn, session("Revolut", [("rev-ron", "RON", "CACC")]))
     acc = conn.execute("SELECT * FROM accounts").fetchone()

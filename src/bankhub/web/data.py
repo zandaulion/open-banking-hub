@@ -97,12 +97,12 @@ def overview(conn: sqlite3.Connection, month: str) -> dict:
     payees = _rows(conn.execute(
         f"""SELECT {PAYEE} AS payee, round(-sum(c.amount_ron), 2) AS outflow_ron, count(*) AS n,
                    max(c.category) AS category
-            FROM transactions_clean c JOIN transactions_raw t ON t.id = c.id
+            FROM transactions_clean c JOIN transactions_raw t ON t.id = c.raw_id
             WHERE {BOOKED} AND c.kind = 'spending' AND c.booking_date BETWEEN ? AND ?
             GROUP BY payee ORDER BY outflow_ron DESC LIMIT 10""", (start, end)))
     one_offs = _rows(conn.execute(
         f"""SELECT c.id, c.booking_date, c.amount_ron, c.category, c.subcategory, {PAYEE} AS payee
-            FROM transactions_clean c JOIN transactions_raw t ON t.id = c.id
+            FROM transactions_clean c JOIN transactions_raw t ON t.id = c.raw_id
             WHERE {BOOKED} AND c.kind = 'one_off' AND c.booking_date BETWEEN ? AND ?
             ORDER BY abs(c.amount_ron) DESC""", (start, end)))
 
@@ -211,32 +211,38 @@ def transactions(conn: sqlite3.Connection, *, month: str | None = None, category
     if not include_internal:
         where.append("c.is_internal_transfer = 0")
     where.append(BOOKED)
+    # A payment split entirely into parts has nothing left of its own: its parts stand for it.
+    where.append("NOT (c.id = c.raw_id AND c.amount = 0 AND EXISTS (SELECT 1 FROM transaction_splits s WHERE s.raw_id = c.raw_id))")
     amount = amount_filter(q) if q else None
     if amount:
         where.append(amount[0])
         args += amount[1]
     elif q:
-        where.append("(t.counterparty_name LIKE ? OR t.remittance LIKE ? OR c.merchant LIKE ? OR c.category LIKE ?)")
-        args += [f"%{q}%"] * 4
+        where.append("(t.counterparty_name LIKE ? OR t.remittance LIKE ? OR c.merchant LIKE ? OR c.category LIKE ?"
+                     " OR (c.id < 0 AND (SELECT note FROM transaction_splits WHERE id = -c.id) LIKE ?))")
+        args += [f"%{q}%"] * 5
     clause = ("WHERE " + " AND ".join(where)) if where else ""
     limit = max(1, min(limit, 200))
-    total = conn.execute(f"SELECT count(*) FROM transactions_clean c JOIN transactions_raw t ON t.id=c.id {clause}",
+    total = conn.execute(f"SELECT count(*) FROM transactions_clean c JOIN transactions_raw t ON t.id = c.raw_id {clause}",
                          args).fetchone()[0]
     rows = _rows(conn.execute(
         f"""SELECT c.id, c.booking_date, c.account_alias, c.amount, c.currency, c.amount_ron, c.status,
                    c.category, c.subcategory, c.is_internal_transfer, c.is_recurring, c.counterparty_type,
                    {PAYEE} AS payee, t.remittance AS description, c.kind, c.is_one_off,
                    coalesce(a.display_name, c.account_alias) AS account_name,
-                   (o.category IS NOT NULL) AS overridden, o.one_off AS one_off_setting
-            FROM transactions_clean c JOIN transactions_raw t ON t.id = c.id
+                   (o.category IS NOT NULL) AS overridden, o.one_off AS one_off_setting,
+                   c.raw_id, (c.id <> c.raw_id) AS is_part, -t.amount_minor / 100.0 AS payment_total,
+                   (SELECT note FROM transaction_splits WHERE id = -c.id) AS note,
+                   (SELECT count(*) FROM transaction_splits WHERE raw_id = c.raw_id) AS parts
+            FROM transactions_clean c JOIN transactions_raw t ON t.id = c.raw_id
             JOIN accounts a ON a.id = t.account_id
             LEFT JOIN transaction_overrides o ON o.raw_id = c.id {clause}
-            ORDER BY c.booking_date DESC, c.id DESC LIMIT ? OFFSET ?""", args + [limit, offset]))
+            ORDER BY c.booking_date DESC, c.raw_id DESC, c.id = c.raw_id DESC, c.id DESC LIMIT ? OFFSET ?""", args + [limit, offset]))
     return {"total": total, "offset": offset, "transactions": rows}
 
 
 EXPORT_COLUMNS = ["date", "value_date", "account", "account_alias", "amount", "currency", "amount_ron", "payee",
-                  "description", "category", "subcategory", "kind", "own_transfer", "one_off", "recurring", "status"]
+                  "description", "category", "subcategory", "kind", "own_transfer", "one_off", "recurring", "status", "split_note"]
 
 
 def export_transactions(conn: sqlite3.Connection) -> list[dict]:
@@ -245,8 +251,8 @@ def export_transactions(conn: sqlite3.Connection) -> list[dict]:
         f"""SELECT c.booking_date AS date, t.value_date, coalesce(a.display_name, c.account_alias) AS account,
                    c.account_alias, c.amount, c.currency, c.amount_ron, {PAYEE} AS payee, t.remittance AS description,
                    c.category, c.subcategory, c.kind, c.is_internal_transfer AS own_transfer, c.is_one_off AS one_off,
-                   c.is_recurring AS recurring, c.status
-            FROM transactions_clean c JOIN transactions_raw t ON t.id = c.id JOIN accounts a ON a.id = t.account_id
+                   c.is_recurring AS recurring, c.status, (SELECT note FROM transaction_splits WHERE id = -c.id) AS split_note
+            FROM transactions_clean c JOIN transactions_raw t ON t.id = c.raw_id JOIN accounts a ON a.id = t.account_id
             ORDER BY c.booking_date, c.id"""))
 
 
@@ -280,7 +286,7 @@ def recurring(conn: sqlite3.Connection) -> dict:
     names = {}
     for sid, payee in conn.execute(
             f"""SELECT m.series_id, {PAYEE} FROM recurring_members m
-                JOIN transactions_clean c ON c.id = m.clean_id JOIN transactions_raw t ON t.id = c.id
+                JOIN transactions_clean c ON c.id = m.clean_id JOIN transactions_raw t ON t.id = c.raw_id
                 ORDER BY c.booking_date"""):
         names[sid] = payee
     for series in data["series"] + data["income"]:
@@ -463,7 +469,7 @@ def inbox(conn: sqlite3.Connection, limit: int = 40) -> dict:
     groups: dict[str, dict] = {}
     for name, desc, ron, day, has_acct in conn.execute(
             """SELECT t.counterparty_name, t.remittance, c.amount_ron, c.booking_date, t.counterparty_has_account
-               FROM transactions_clean c JOIN transactions_raw t ON t.id = c.id
+               FROM transactions_clean c JOIN transactions_raw t ON t.id = c.raw_id
                WHERE c.category = 'uncategorized' AND c.direction = 'debit' AND c.status = 'booked'
                  AND c.kind = 'spending'"""):
         key = group_key(name, desc)

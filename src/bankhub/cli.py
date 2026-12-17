@@ -274,7 +274,7 @@ def uncategorized(top: int = 30):
         rows = conn.execute(
             """SELECT coalesce(t.counterparty_name, t.remittance) AS payee, count(*) AS n,
                       round(-sum(c.amount_ron), 2) AS ron
-               FROM transactions_clean c JOIN transactions_raw t ON t.id = c.id
+               FROM transactions_clean c JOIN transactions_raw t ON t.id = c.raw_id
                WHERE c.category = 'uncategorized' AND c.direction = 'debit'
                GROUP BY payee ORDER BY ron DESC LIMIT ?""", (top,)).fetchall()
         share = conn.execute(
@@ -298,7 +298,7 @@ def inspect_redaction(samples: int = typer.Option(5, help="Raw-vs-redacted rows 
             for r in conn.execute(
                     """SELECT t.counterparty_name, t.counterparty_iban, t.remittance, c.merchant,
                               c.counterparty_type, c.category
-                       FROM transactions_clean c JOIN transactions_raw t ON t.id=c.id
+                       FROM transactions_clean c JOIN transactions_raw t ON t.id = c.raw_id
                        ORDER BY random() LIMIT ?""", (samples,)):
                 typer.echo(f"RAW   {r[0]!r} {r[1]!r} {r[2]!r}\nCLEAN {r[3]!r} ({r[4]}, {r[5]})\n")
     if extra:

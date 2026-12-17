@@ -425,3 +425,19 @@ def test_money_from_a_person_given_a_spending_category_is_money_back(conn, rules
     got = {r["amount"]: (r["kind"], r["category"]) for r in conn.execute("SELECT amount, kind, category FROM transactions_clean")}
     assert got[80.0] == ("refund", "restaurants")       # nets against restaurants
     assert got[90.0] == ("other_in", "money_in")        # still just money in
+
+
+def test_parts_are_carved_out_of_the_payment_and_never_from_money_in(conn, rules):
+    sync.register_session(conn, session("BRD", [("cur", "RON", "CACC")]))
+    store(conn, "cur", [tx("1000", "2026-12-16", text="ATM CASH WITHDRAWAL"), tx("300", "2026-12-16", debit=False, name="Jane Example")])
+    ledger.rebuild(conn, rules, today=date(2026, 12, 17))
+    atm, back = (r[0] for r in conn.execute("SELECT id FROM transactions_raw ORDER BY amount_minor"))
+    conn.executemany("INSERT INTO transaction_splits(raw_id, position, amount_minor, category, subcategory, note, updated_at)"
+                     " VALUES (?, ?, ?, ?, ?, ?, '')",
+                     [(atm, 0, 40000, "home", "improvements", "paint"), (atm, 1, 30000, "education", "tutoring", None),
+                      (back, 0, 10000, "home", None, None)])
+    ledger.rebuild(conn, rules, today=date(2026, 12, 17))
+    rows = conn.execute("SELECT raw_id, amount, amount_ron, category FROM transactions_clean ORDER BY raw_id, amount").fetchall()
+    got = [(r["raw_id"] == atm, r["amount"], r["amount_ron"], r["category"]) for r in rows]
+    assert sorted(got) == sorted([(True, -400.0, -400.0, "home"), (True, -300.0, -300.0, "education"),
+                                  (True, -300.0, -300.0, "cash"), (False, 300.0, 300.0, "money_in")])

@@ -177,7 +177,7 @@ async function fillOfflineCopy(months) {
 }
 async function fillAll(months) {
   if (!months) months = (await api(`overview?month=${thisMonth()}`)).trend.map((t) => t.month);
-  const paths = [...months.map((m) => `overview?month=${m}`), 'recurring', 'accounts', 'alerts', 'inbox', 'rules',
+  const paths = [...months.map((m) => `overview?month=${m}`), 'recurring', 'accounts', 'alerts', 'inbox', 'rules', 'trips',
                  ...Array.from({ length: 10 }, (_, i) => `transactions?${new URLSearchParams({ offset: i * 60, limit: 60 })}`)];
   for (const p of paths) {
     if (!navigator.onLine) return;
@@ -382,6 +382,121 @@ function noteColours(d, fresh = false) {
 const groupOf = (cat) => (catColours && catColours.map[cat]) || 'other';
 const groupName = (g) => (catColours && (catColours.groups.find((x) => x.id === g) || {}).name) || 'Other';
 const gdot = (cat) => h('i', { class: `gdot g-${groupOf(cat)}`, 'aria-hidden': 'true' });
+// A bar of spending split by colour group, in the groups' fixed order, grey last.
+function groupStrip(byGroup, label) {
+  const order = [...((catColours && catColours.groups) || []).map((g) => g.id), 'other'];
+  const shares = order.filter((g) => (byGroup[g] || 0) >= 1).map((g) => [g, byGroup[g]]);
+  const total = shares.reduce((a, [, v]) => a + v, 0);
+  return { shares, total, el: shares.length ? h('div', { class: 'strip', role: 'img', 'aria-label': `${label}: ${shares.map(([g, v]) => `${groupName(g)} ${ron(v)}`).join(', ')}` },
+    shares.map(([g, v]) => h('span', { class: `g-${g}`, title: `${groupName(g)}: ${ron(v)} (${Math.round((v / total) * 100)}%)`, style: `flex:${v} 1 0` }))) : '' };
+}
+
+// --- trips: what a stretch of days away cost, whatever the categories ---------------
+const shortDay = (iso, year = false) => new Date(iso + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(year ? { year: 'numeric' } : {}) });
+const tripDates = (t) => t.start === t.end ? shortDay(t.start, true)
+  : t.start.slice(0, 7) === t.end.slice(0, 7) ? `${+t.start.slice(8)}–${shortDay(t.end, true)}`
+  : `${shortDay(t.start, t.start.slice(0, 4) !== t.end.slice(0, 4))} – ${shortDay(t.end, true)}`;
+const isoToday = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const tripWhen = (t) => (t.start > isoToday() ? 'upcoming' : t.end < isoToday() ? 'past' : 'now');
+// Where a trip's money went: a bar in the category colours, and each category with its amount and share.
+function tripBreakdown(t) {
+  const cats = Object.entries(t.by_category || {}).filter(([, v]) => Math.abs(v) >= 0.5);
+  if (!cats.length) return [];
+  const { el } = groupStrip(t.by_group, t.name);
+  const total = cats.reduce((a, [, v]) => a + Math.max(0, v), 0) || 1;
+  return [el, h('ul', { class: 'rows trip-cats' }, cats.map(([c, v]) => h('li', {},
+    h('div', { class: 'row-head' }, h('span', { class: 'name' }, gdot(c), pretty(c)),
+      h('span', { class: 'amt num' }, ron(v), h('span', { class: 'faint' }, ` · ${Math.round((Math.max(0, v) / total) * 100)}%`))))))];
+}
+function tripRow(t, onclick) {
+  const when = tripWhen(t);
+  const days = Math.round((new Date(t.start + 'T12:00:00') - new Date(isoToday() + 'T12:00:00')) / 864e5);
+  const badge = when === 'now' ? h('span', { class: 'badge trip-now' }, 'now')
+    : when === 'upcoming' ? h('span', { class: 'badge' }, days === 1 ? 'tomorrow' : `in ${days} days`) : '';
+  const count = `${t.payments} payment${t.payments === 1 ? '' : 's'}`;
+  const sub = when === 'upcoming' ? (t.payments ? `${count} paid ahead` : 'nothing paid yet')
+    : `${count}${t.card_payments_to_come ? ' · card statement to come' : ''}`;
+  return h('li', {}, h('button', { class: 'rowbtn', onclick },
+    h('div', { class: 'row-head' }, h('span', { class: 'name' }, t.name, badge), h('span', { class: 'amt num' }, ron(t.total_ron))),
+    h('div', { class: 'row-sub' }, h('span', {}, tripDates(t)), h('span', {}, sub))));
+}
+// New trip: `from` pre-fills the dates (a day in Activity, a payment's date); `payment` is added to it on save
+// (a booking paid ahead, when its date is outside the trip). onDone gets the trip's id.
+function openTripSheet(t, onDone, { from, payment } = {}) {
+  const first = from || isoToday();
+  const name = h('input', { value: t ? t.name : '', maxlength: 60, placeholder: 'Weekend away, ski week…', autocomplete: 'off' });
+  const start = h('input', { type: 'date', value: t ? t.start : first });
+  const end = h('input', { type: 'date', value: t ? t.end : first });
+  start.addEventListener('change', () => { if (!end.value || end.value < start.value) end.value = start.value; });
+  const msg = h('p', { class: 'muted', role: 'status' });
+  const save = h('button', { class: 'btn primary' }, 'Save');
+  const del = t ? h('button', { class: 'btn' }, 'Delete') : '';
+  let sheet;
+  save.addEventListener('click', async () => {
+    save.disabled = true; msg.textContent = 'Saving…';
+    try {
+      const body = { name: name.value, start: start.value, end: end.value };
+      const r = await api(t ? `trips/${t.id}` : 'trips', { method: t ? 'PUT' : 'POST', body });
+      const id = t ? t.id : r.id;
+      if (payment) await api(`trips/${id}/payments/${payment}`, { method: 'PUT', body: { included: true } });
+      sheet.close(); onDone(id);
+    } catch (e) { msg.textContent = e.message; save.disabled = false; }
+  });
+  if (del) del.addEventListener('click', async () => {
+    if (!del.dataset.sure) { del.dataset.sure = '1'; del.textContent = 'Delete: sure?'; return; }
+    del.disabled = true;
+    try { await api(`trips/${t.id}`, { method: 'DELETE' }); sheet.close(); onDone(null); }
+    catch (e) { msg.textContent = e.message; del.disabled = false; }
+  });
+  sheet = sheetOpen(h('h2', {}, t ? 'Trip' : 'New trip'),
+    h('p', { class: 'faint', style: 'margin:4px 0 10px;font-size:13px' },
+      payment ? 'This payment joins the trip even if it was paid before it, so set the trip\'s own dates. Everything you pay in those days counts too, keeping its own category. '
+        : 'Everything you pay in these days counts towards the trip, and keeps its own category. Regular payments and transfers between your accounts are left out. A booking paid weeks before? Open that payment and choose the trip. ',
+      'The name stays in this app: the AI assistant sees only the dates and totals.'),
+    h('label', { class: 'field' }, 'Name', name),
+    h('div', { class: 'trip-dates' }, h('label', { class: 'field' }, 'From', start), h('label', { class: 'field' }, 'To', end)),
+    t ? h('p', { style: 'margin:4px 0 0' }, h('button', { class: 'btn small', onclick: () => { sheet.close(); go('tx', { trip: t.id }); } }, `Its payments (${t.payments}) ›`)) : '',
+    msg,
+    h('div', { class: 'actions' }, del, h('span', { style: 'flex:1' }), h('button', { class: 'btn', onclick: () => sheet.close() }, 'Cancel'), save));
+  if (!t) setTimeout(() => name.focus(), 50);
+}
+const newTripBtn = (label = 'New trip', cls = 'btn') => h('button', { class: cls, disabled: !!state.offline, onclick: () => openTripSheet(null, refresh) }, label);
+function tripsCard() {
+  return h('section', { class: 'card' }, h('h2', {}, 'Trips'),
+    h('p', { class: 'faint', style: 'margin:-4px 0 10px;font-size:13px' }, 'A day out or a holiday: what it cost altogether, whatever the categories. Also on Month.'),
+    h('div', { class: 'chips' }, h('button', { class: 'btn', onclick: () => go('trips') }, 'All trips'), newTripBtn()));
+}
+// Month's card: the trip under way and the ones to come (in the month in progress), and the month's own.
+function monthTripsCard(d) {
+  const list = d.trips || [];
+  const order = { now: 0, upcoming: 1, past: 2 };
+  const sorted = [...list].sort((a, b) => order[tripWhen(a)] - order[tripWhen(b)] || (tripWhen(a) === 'past' ? b.start.localeCompare(a.start) : a.start.localeCompare(b.start)));
+  const all = d.trips_total > list.length ? h('button', { class: 'btn small', onclick: () => go('trips') }, `All trips (${d.trips_total}) ›`) : '';
+  if (!sorted.length) {
+    return h('section', { class: 'card m-trips trip-empty' },
+      h('div', { class: 'row-head' }, h('span', {}, h('strong', {}, 'Trips'), h('span', { class: 'faint' }, ' · a day out or a holiday, all in one total')),
+        h('span', { class: 'chips', style: 'margin:0' }, all, newTripBtn('+ New trip', 'btn small'))));
+  }
+  return h('section', { class: 'card m-trips' },
+    h('div', { class: 'row-head', style: 'margin-bottom:6px' }, h('h2', { style: 'margin:0' }, 'Trips'), newTripBtn('+ New trip', 'btn small')),
+    h('ul', { class: 'rows' }, sorted.map((t) => tripRow(t, () => go('tx', { trip: t.id })))),
+    all ? h('p', { style: 'margin:8px 0 0' }, all) : '');
+}
+// Every trip: coming up first, then the past ones, newest first.
+async function renderTrips() {
+  setTitle('Trips', newTripBtn('+ New', 'btn small'));
+  const r = await api('trips');
+  noteColours(r);
+  const ahead = r.trips.filter((t) => tripWhen(t) !== 'past');
+  const past = r.trips.filter((t) => tripWhen(t) === 'past').reverse();
+  const section = (title, ts) => ts.length ? h('section', { class: 'card' }, h('h2', {}, title),
+    h('ul', { class: 'rows' }, ts.map((t) => tripRow(t, () => go('tx', { trip: t.id }))))) : '';
+  view.replaceChildren(
+    r.trips.length ? '' : h('section', { class: 'card' }, h('p', { class: 'muted', style: 'margin-top:0' },
+      'No trips yet. Give a day out or a holiday its dates, and see what it cost altogether, whatever the categories. It works for past trips too.'), newTripBtn()),
+    section('Now and coming up', ahead), section('Past trips', past),
+    r.trips.length ? h('p', { class: 'faint center-text' }, 'Tap a trip for its payments; Edit is at the top there.') : '');
+}
 // Laptop and desktop: a sidebar, cards in columns, and wide layouts for Month and Activity.
 const wide = matchMedia('(min-width: 900px)');
 // The inner width of a card spanning `span` of the six grid columns of a wide layout (see style.css).
@@ -428,8 +543,8 @@ function fail(err) {
     h('button', { class: 'btn', onclick: () => refresh() }, 'Try again')));
 }
 
-const routes = { month: renderMonth, recurring: renderRecurring, tx: renderTransactions, inbox: renderInbox, rules: renderRules, accounts: renderAccounts, settings: renderSettings };
-const TAB_OF = { rules: 'inbox' };
+const routes = { month: renderMonth, recurring: renderRecurring, tx: renderTransactions, inbox: renderInbox, rules: renderRules, accounts: renderAccounts, settings: renderSettings, trips: renderTrips };
+const TAB_OF = { rules: 'inbox', trips: 'month' };
 async function route() {
   hideTip();
   state.loadMore = null;
@@ -652,6 +767,8 @@ async function renderMonth(params) {
 
   const over = d.left_ron < 0;
   const thisPoint = d.trend.find((t) => t.month === m);
+  // Money left while the month ends owing is not spare: the tile goes grey, as in the chart.
+  const leftOwing = hasIncome && d.left_ron >= 1 && !!(thisPoint && thisPoint.owed && thisPoint.owed.owed_ron >= 1);
   const hero = h('section', { class: 'card m-hero' },
     nav, span,
     h('p', { class: 'eyebrow' }, 'Spent'),
@@ -660,8 +777,9 @@ async function renderMonth(params) {
     d.pending_ron >= 1 ? h('p', { class: 'faint pending-note' }, `Includes ${ron(d.pending_ron)} blocked, not yet settled by the bank`) : '',
     h('div', { class: 'tiles' },
       h('button', { class: 'tile tile-link', onclick: () => go('tx', { m, kind: 'income' }) }, h('div', { class: 'label' }, 'Income ›'), h('div', { class: 'value num' }, nf0.format(d.income_ron))),
-      h('div', { class: 'tile' }, h('div', { class: 'label' }, over && hasIncome ? 'Over income by' : 'Left'),
-        h('div', { class: `value num ${over && hasIncome ? 'up' : ''}` }, hasIncome ? `${over ? '▲ ' : ''}${nf0.format(Math.abs(d.left_ron))}` : '—')),
+      h('div', { class: `tile ${leftOwing ? 'owing' : ''}` }, h('div', { class: 'label' }, over && hasIncome ? 'Over income by' : 'Left'),
+        h('div', { class: `value num ${over && hasIncome ? 'up' : ''}` }, hasIncome ? `${over ? '▲ ' : ''}${nf0.format(Math.abs(d.left_ron))}` : '—'),
+        leftOwing ? h('div', { class: 'tile-note' }, 'not spare: you owe') : ''),
       h('button', { class: 'tile tile-link', onclick: () => go('tx', { m, kind: 'other_in' }) }, h('div', { class: 'label' }, 'Other money in ›'), h('div', { class: 'value num' }, nf0.format(d.other_in_ron)))),
     stillToCome(d.still_to_come, hasIncome ? d.left_ron : null, thisPoint ? thisPoint.paid_down_ron || 0 : 0,
       !!(thisPoint && thisPoint.owed && thisPoint.owed.owed_ron >= 1)),
@@ -769,14 +887,10 @@ async function renderMonth(params) {
 
   const maxCat = Math.max(1, ...d.categories.map((c) => c.outflow_ron));
   // Where it went: the month's spending by colour group, in the groups' fixed order, grey last.
-  const byGroup = new Map();
-  for (const c of d.categories) byGroup.set(groupOf(c.category), (byGroup.get(groupOf(c.category)) || 0) + c.outflow_ron);
-  const order = [...((catColours && catColours.groups) || []).map((g) => g.id), 'other'];
-  const shares = order.filter((g) => (byGroup.get(g) || 0) >= 1).map((g) => [g, byGroup.get(g)]);
-  const total = shares.reduce((a, [, v]) => a + v, 0);
-  const strip = shares.length > 1 ? [
-    h('div', { class: 'strip', role: 'img', 'aria-label': `Where it went: ${shares.map(([g, v]) => `${groupName(g)} ${ron(v)}`).join(', ')}` },
-      shares.map(([g, v]) => h('span', { class: `g-${g}`, title: `${groupName(g)}: ${ron(v)} (${Math.round((v / total) * 100)}%)`, style: `flex:${v} 1 0` }))),
+  const byGroup = {};
+  for (const c of d.categories) byGroup[groupOf(c.category)] = (byGroup[groupOf(c.category)] || 0) + c.outflow_ron;
+  const { shares, el: stripEl } = groupStrip(byGroup, 'Where it went');
+  const strip = shares.length > 1 ? [stripEl,
     h('ul', { class: 'strip-legend' }, shares.map(([g, v]) => h('li', {}, h('i', { class: `gdot g-${g}`, 'aria-hidden': 'true' }), groupName(g), h('span', { class: 'num' }, ron(v))))),
   ] : [];
   const cats = h('section', { class: 'card m-cats' }, h('h2', {}, 'By category'), ...strip,
@@ -786,6 +900,8 @@ async function renderMonth(params) {
         h('div', { class: 'meter' }, h('span', { class: `g-${groupOf(c.category)}`, style: `width:${(c.outflow_ron / maxCat) * 100}%` })),
         h('div', { class: 'row-sub' }, h('span', {}, `${c.n} payment${c.n === 1 ? '' : 's'}${c.refunds_ron ? ` · ${ron(c.refunds_ron)} refunded` : ''}`),
           h('span', {}, deltaSpan(pctChange(c.outflow_ron, c.previous_ron)), ` vs ${ron(c.previous_ron)}`)))))) : h('p', { class: 'muted' }, 'No spending this month.'));
+
+  const tripCard = monthTripsCard(d);
 
   const payees = h('section', { class: 'card m-payees' }, h('h2', {}, 'Top payees'),
     h('ul', { class: 'rows' }, d.payees.map((p) => h('li', {},
@@ -816,7 +932,7 @@ async function renderMonth(params) {
       `⚠ ${r.problems[0]}${r.problems.length > 1 ? ` (and ${r.problems.length - 1} more)` : ''} · Settings`));
   }).catch(() => {});
   // The month's figures and the chart come first; last week's summary follows them, before the categories.
-  view.replaceChildren(hero, oneOffs, trend, weekCard, cats, people, payees,
+  view.replaceChildren(hero, oneOffs, trend, weekCard, cats, tripCard, people, payees,
     h('p', { class: 'faint center-text m-foot' }, `${d.pending_shown === false ? 'Blocked payments hidden' : 'Blocked payments included'} · newest ${d.newest_transaction || '—'}`));
   // Opened from the weekly notification: go straight to the summary.
   if (params.get('week') && weekCard) requestAnimationFrame(() => weekCard.scrollIntoView({ block: 'start' }));
@@ -912,7 +1028,7 @@ async function renderRecurring() {
 async function renderTransactions(params) {
   setTitle('Activity');
   const filters = { m: params.get('m') || '', category: params.get('category') || '', q: params.get('q') || '', kind: params.get('kind') || '',
-    account: params.get('account') || '' };
+    account: params.get('account') || '', trip: params.get('trip') || '' };
   const search = h('input', { class: 'search', type: 'search', placeholder: 'Name, or amount: 38.68 · 38 · >500 · 100-200', value: filters.q, 'aria-label': 'Search' });
   let timer;
   search.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => go('tx', { ...clean({ ...filters, q: search.value }) }, { replace: true }), 400); });
@@ -922,7 +1038,19 @@ async function renderTransactions(params) {
     filters.m ? h('button', { class: 'chip', 'aria-pressed': 'true', onclick: () => go('tx', clean({ ...filters, m: '' }), { replace: true }) }, `${monthLabel(filters.m)} ✕`) : '',
     filters.category ? h('button', { class: 'chip', 'aria-pressed': 'true', onclick: () => go('tx', clean({ ...filters, category: '' }), { replace: true }) }, `${pretty(filters.category)} ✕`) : '',
     filters.kind ? h('button', { class: 'chip', 'aria-pressed': 'true', onclick: () => go('tx', clean({ ...filters, kind: '' }), { replace: true }) }, `${KINDS[filters.kind] || filters.kind} ✕`) : '',
-    accountChip);
+    accountChip,
+    filters.trip ? h('button', { class: 'chip', 'aria-pressed': 'true', onclick: () => go('tx', clean({ ...filters, trip: '' }), { replace: true }) }, 'Trip ✕') : '');
+  // Filtered to a trip: its name, dates and total on top.
+  const tripHead = h('div', { class: 'trip-head' });
+  if (filters.trip) api('trips').then((r) => {
+    const t = r.trips.find((x) => String(x.id) === filters.trip);
+    if (!t) return;
+    chips.lastChild.textContent = `${t.name} ✕`;
+    tripHead.replaceChildren(h('div', { class: 'row-head' }, h('strong', {}, t.name), h('span', { class: 'amt num' }, ron(t.total_ron))),
+      ...tripBreakdown(t),
+      h('div', { class: 'row-sub' }, h('span', {}, tripDates(t)), h('button', { class: 'btn small', onclick: () => openTripSheet(t, (id) => (id ? refresh() : go('trips', null, { replace: true }))) }, 'Edit')),
+      t.card_payments_to_come ? h('p', { class: 'faint', style: 'margin:4px 0 0;font-size:13px' }, 'A card added from statements has not had its statement for these days yet: its payments join the trip when it does.') : '');
+  }).catch(() => {});
   const list = h('ul', { class: 'rows tx-list' });
   const more = h('button', { class: 'btn', style: 'width:100%;margin-top:10px' }, 'Load more');
   // On a wide screen the list is a table, and a payment opens beside it instead of over it.
@@ -933,13 +1061,19 @@ async function renderTransactions(params) {
   let offset = 0, lastDay = null;
   async function load() {
     const q = new URLSearchParams(clean({ month: filters.m, category: filters.category, q: filters.q, kind: filters.kind,
-      account: filters.account, offset, limit: 60 }));
+      account: filters.account, trip: filters.trip, offset, limit: 60 }));
     const d = await api(`transactions?${q}`);
     noteColours(d);
     if (accountChip && d.transactions.length) accountChip.textContent = `${d.transactions[0].account_name || filters.account} ✕`;
     count.textContent = `${d.total} transaction${d.total === 1 ? '' : 's'}`;
     for (const t of d.transactions) {
-      if (t.booking_date !== lastDay) { lastDay = t.booking_date; list.append(h('li', { class: 'daysep' }, dayLabel(t.booking_date))); }
+      if (t.booking_date !== lastDay) {
+        lastDay = t.booking_date;
+        const day = t.booking_date;
+        list.append(h('li', { class: 'daysep' }, filters.trip || state.offline ? dayLabel(day)
+          : h('button', { class: 'daysep-btn', title: 'Make this day a trip', onclick: () => openTripSheet(null, (id) => id && go('tx', { trip: id }), { from: day }) },
+            h('span', {}, dayLabel(day)), h('span', { class: 'daysep-add' }, '+ trip'))));
+      }
       const tags = [pretty(t.category)];
       if (t.is_internal_transfer) tags.push('own transfer');
       if (t.is_recurring) tags.push('recurring');
@@ -948,6 +1082,7 @@ async function renderTransactions(params) {
       if (t.kind === 'refund') tags.push('refund');
       if (t.status === 'pending') tags.push('pending');
       if (t.overridden) tags.push('changed by you');
+      for (const x of t.trips || []) if (String(x.id) !== filters.trip) tags.push(`trip: ${x.name}`);
       if (t.is_part) tags.push(`part of ${money(t.payment_total, t.currency)}`);
       else if (t.parts) tags.push(`rest of ${money(t.payment_total, t.currency)} after a split`);
       const li = h('li', { class: 'tx' });
@@ -964,7 +1099,7 @@ async function renderTransactions(params) {
   }
   more.addEventListener('click', () => load().catch(fail));
   state.loadMore = async () => { if (more.hidden) return false; await load(); return true; };
-  view.replaceChildren(h('section', { class: 'card' }, search, chips, count, head, list, more));
+  view.replaceChildren(h('section', { class: 'card' }, search, chips, tripHead, count, head, list, more));
   await load();
 }
 const KINDS = { one_off: 'One-off', income: 'Income', other_in: 'Other money in', refund: 'Refunds' };
@@ -1231,6 +1366,33 @@ async function openTxSheet(t, onDone) {
   });
   let sheetDirty = false;
   setTimeout(showMatch, 0);
+  // Which trip it belongs to: automatic by date, or chosen here (a booking paid weeks before).
+  const tripField = h('label', { class: 'field', hidden: true }, 'Trip');
+  api('trips').then((r) => {
+    const now = (t.trips || [])[0];
+    const sel = h('select', { 'aria-label': 'Trip' }, h('option', { value: '' }, 'Not on a trip'),
+      [...r.trips].reverse().map((x) => h('option', { value: x.id, selected: now && now.id === x.id }, `${x.name} · ${tripDates(x)}`)),
+      h('option', { value: 'new' }, 'New trip…'));
+    sel.addEventListener('change', async () => {
+      if (sel.value === 'new') {
+        sel.value = now ? String(now.id) : '';
+        sheet.close();
+        openTripSheet(null, () => onDone(), { from: t.booking_date, payment: t.id });
+        return;
+      }
+      const want = sel.value ? +sel.value : null;
+      sel.disabled = true; msg.textContent = 'Saving…';
+      try {
+        let labels = t.trips || [];
+        for (const x of labels) if (x.id !== want) labels = (await api(`trips/${x.id}/payments/${t.id}`, { method: 'PUT', body: { included: false } })).trips;
+        if (want && !labels.some((x) => x.id === want)) labels = (await api(`trips/${want}/payments/${t.id}`, { method: 'PUT', body: { included: true } })).trips;
+        t.trips = labels;
+        msg.textContent = 'Saved.'; sheetDirty = true;
+      } catch (e) { msg.textContent = e.message; }
+      sel.disabled = false;
+    });
+    tripField.append(sel); tripField.hidden = false;
+  }).catch(() => {});
   // Money in from a person: a spending category makes it money back, netted against that category.
   const backNote = isIn && t.kind !== 'income' ? h('p', { class: 'faint', style: 'margin:4px 0 8px;font-size:13px' },
     'Paying you back for something? Choose what it was for, such as Restaurants for a share of a meal you paid: it then reduces that category. Money in › Transfer in keeps it as money in.') : '';
@@ -1242,6 +1404,7 @@ async function openTxSheet(t, onDone) {
     matchBox,
     h('label', { class: 'toggle' }, scopeOne, 'Only this payment'),
     h('label', { class: 'field' }, `One-off${t.is_one_off ? ' (it is now)' : ''}`, oneOff),
+    tripField,
     msg,
     h('div', { class: 'actions' }, reset, splitBtn, h('span', { style: 'flex:1' }), h('button', { class: 'btn', onclick: () => { sheet.close(); if (sheetDirty) onDone(); } }, 'Close'), save));
 }
@@ -2008,7 +2171,7 @@ async function renderSettings(params) {
   const about = h('section', { class: 'card' }, h('h2', {}, 'About'),
     h('p', { class: 'muted', style: 'margin:0' }, `Bank Hub ${d.version}. Updates install themselves the next time the app is opened.`),
     h('p', { class: 'faint', style: 'margin:6px 0 0;font-size:13px' }, 'Read-only: it can see your accounts, never move money.'));
-  const columns = [[banks, healthCard(d.health), link], [statementCard, groupsCard, categories, blockedCard(), paydayCard()], [alertsCard(), assistantCard(), yourData, about]];
+  const columns = [[banks, healthCard(d.health), link], [statementCard, groupsCard, tripsCard(), categories, blockedCard(), paydayCard()], [alertsCard(), assistantCard(), yourData, about]];
   view.replaceChildren(...(wide.matches ? columns.map((c) => h('div', { class: 'col' }, ...c)) : columns.flat()));
 }
 

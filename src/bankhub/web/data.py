@@ -13,7 +13,7 @@ from pathlib import Path
 
 import yaml
 
-from .. import periods, queries
+from .. import periods, queries, trips
 from ..recurring import group_key
 
 PAYEE = """CASE WHEN c.counterparty_type = 'merchant' THEN c.merchant
@@ -193,8 +193,13 @@ def amount_filter(q: str) -> tuple[str, list] | None:
 
 def transactions(conn: sqlite3.Connection, *, month: str | None = None, category: str | None = None,
                  q: str | None = None, account: str | None = None, include_internal: bool = True,
-                 kind: str | None = None, limit: int = 50, offset: int = 0) -> dict:
+                 kind: str | None = None, trip: int | None = None, limit: int = 50, offset: int = 0) -> dict:
     where, args = [], []
+    if trip is not None:
+        t = conn.execute("SELECT id, start_date, end_date FROM trips WHERE id = ?", (trip,)).fetchone()
+        ids = trips.member_ids(conn, t) if t else []
+        where.append(f"c.id IN ({','.join('?' * len(ids)) or 'NULL'})")
+        args += ids
     if month:
         start, end = months(conn).bounds(month)
         where.append("c.booking_date BETWEEN ? AND ?")
@@ -238,22 +243,30 @@ def transactions(conn: sqlite3.Connection, *, month: str | None = None, category
             JOIN accounts a ON a.id = t.account_id
             LEFT JOIN transaction_overrides o ON o.raw_id = c.id {clause}
             ORDER BY c.booking_date DESC, c.raw_id DESC, c.id = c.raw_id DESC, c.id DESC LIMIT ? OFFSET ?""", args + [limit, offset]))
+    labels = trips.labels(conn)
+    for r in rows:
+        r["trips"] = labels.get(r["id"], [])
     return {"total": total, "offset": offset, "transactions": rows}
 
 
 EXPORT_COLUMNS = ["date", "value_date", "account", "account_alias", "amount", "currency", "amount_ron", "payee",
-                  "description", "category", "subcategory", "kind", "own_transfer", "one_off", "recurring", "status", "split_note"]
+                  "description", "category", "subcategory", "kind", "own_transfer", "one_off", "recurring", "status", "split_note", "trips"]
 
 
 def export_transactions(conn: sqlite3.Connection) -> list[dict]:
     """Every transaction as the owner sees it in the app, oldest first (owner-only: it has names)."""
-    return _rows(conn.execute(
+    labels = trips.labels(conn)
+    rows = _rows(conn.execute(
         f"""SELECT c.booking_date AS date, t.value_date, coalesce(a.display_name, c.account_alias) AS account,
                    c.account_alias, c.amount, c.currency, c.amount_ron, {PAYEE} AS payee, t.remittance AS description,
                    c.category, c.subcategory, c.kind, c.is_internal_transfer AS own_transfer, c.is_one_off AS one_off,
-                   c.is_recurring AS recurring, c.status, (SELECT note FROM transaction_splits WHERE id = -c.id) AS split_note
+                   c.is_recurring AS recurring, c.status, (SELECT note FROM transaction_splits WHERE id = -c.id) AS split_note,
+                   c.id AS clean_id
             FROM transactions_clean c JOIN transactions_raw t ON t.id = c.raw_id JOIN accounts a ON a.id = t.account_id
             ORDER BY c.booking_date, c.id"""))
+    for r in rows:
+        r["trips"] = "; ".join(x["name"] for x in labels.pop(r.pop("clean_id"), [])) or None
+    return rows
 
 
 def export_everything(conn: sqlite3.Connection, rules_text: str) -> dict:
@@ -276,6 +289,8 @@ def export_everything(conn: sqlite3.Connection, rules_text: str) -> dict:
                ORDER BY a.alias, s.period_end""")),
         "recurring": _rows(conn.execute("SELECT * FROM recurring_series ORDER BY direction, merchant")),
         "net_worth": queries.net_worth_history(conn)["months"],
+        "trips": [{k: t[k] for k in ("name", "start", "end", "total_ron", "payments", "by_category")}
+                  for t in trips.summaries(conn)],
         "rules_yaml": rules_text,
     }
 

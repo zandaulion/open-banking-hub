@@ -34,7 +34,7 @@ with bank-specific quirks described in [docs/BANKS.md](docs/BANKS.md).
   </tr>
   <tr>
     <td align="center"><img src="docs/screenshots/payment-light.png" alt="A payment: change its category for this payment or the payee, or mark it as a one-off" width="250"><br><strong>A payment</strong></td>
-    <td align="center"><img src="docs/screenshots/sort-light.png" alt="Sort: unrecognised payees, biggest first" width="250"><br><strong>Sort</strong></td>
+    <td align="center"><img src="docs/screenshots/trips-light.png" alt="A trip: what a weekend away cost altogether, by category, with its payments" width="250"><br><strong>A trip</strong></td>
     <td align="center"><img src="docs/screenshots/accounts-light.png" alt="Accounts: balances, net worth, a credit card from its statements, a child's account in a group" width="250"><br><strong>Accounts</strong></td>
   </tr>
   <tr>
@@ -185,6 +185,12 @@ From the terminal instead: `uv run bankhub auth start <bank>`, then
   it as a one-off, or split it into parts (cash from an ATM spent on several things; what the parts do not
   cover stays as it was). Money a person pays back (a share of a meal you paid) can be given the category it was
   for, and then reduces that category.
+- **Trips**: a day out or a holiday is a date range with a name. Everything paid in those days counts towards
+  it, whatever the category, except regular payments and transfers between your own accounts. Start one from
+  Month (+ New trip), from a day in Activity (+ trip on the day's header) or from a payment (Trip → New
+  trip…, which also adds that payment: a booking paid weeks before). A payment can be moved to another trip or
+  taken out the same way. Month shows the trip under way, the ones coming up with what is already paid ahead,
+  and the month's past ones; All trips lists every one. Past trips work too: payments are looked up by date.
 - **Accounts**: what you have: balances, net worth by month, credit cards and the groups' balances, with
   one line saying whether every bank is up to date. An overdraft is shown apart, never counted as yours. Tap an account to rename it or put it in a group.
 - **Settings** (⚙ on Accounts, or the sidebar on a laptop): banks, their health and Sync now; adding
@@ -222,9 +228,11 @@ claude mcp add bankhub -- /path/to/open-banking-hub/.venv/bin/bankhub mcp
 ```
 
 Tools: `get_sync_status`, `get_balances`, `query_transactions`, `get_spending_summary`,
-`get_recurring_payments`, `get_net_worth`, `compare_periods`, `get_credit_cards`, `get_week_summary`, `get_owed`. Ready-made prompts: *Monthly review*, *Subscription audit*, *Unusual spending*,
+`get_recurring_payments`, `get_net_worth`, `compare_periods`, `get_credit_cards`, `get_week_summary`, `get_owed`, `get_trips`. Ready-made prompts: *Monthly review*, *Subscription audit*, *Unusual spending*,
 *Savings ideas*. The server opens the database read-only and reads only the redacted
 tables. Check what an assistant can see with `bankhub inspect-redaction --samples 0`.
+Trips reach it numbered and dated, never with their names, so ask by date: *"What did my trip on
+12 March cost?"*
 
 From the Claude app on your phone: `bankhub mcp-http` serves the same tools as a custom connector, with
 OAuth and a one-time pairing code from Settings → AI assistant. It is the one part you publish, on its

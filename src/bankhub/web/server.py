@@ -33,7 +33,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
-from .. import category_groups, fx, ledger, mcp_auth, sync
+from .. import category_groups, fx, ledger, mcp_auth, sync, trips
 from ..config import Config, _read_env_file, load_config
 from ..db import connect, connect_readonly, transaction, utcnow
 from .. import statements
@@ -150,6 +150,31 @@ class SplitPart(BaseModel):
 
 class Split(BaseModel):
     parts: list[SplitPart]
+
+
+class Trip(BaseModel):
+    name: str                     # the owner's own words; never shown to the AI assistant
+    start: str                    # YYYY-MM-DD
+    end: str
+
+
+class TripPayment(BaseModel):
+    included: bool | None = None  # True: add it, False: take it out, None: back to automatic
+
+
+def _check_trip(body: Trip) -> tuple[str, str, str]:
+    name = body.name.strip()[:60]
+    if not name:
+        raise HTTPException(400, "Give the trip a name.")
+    try:
+        start, end = date.fromisoformat(body.start), date.fromisoformat(body.end)
+    except ValueError:
+        raise HTTPException(400, "Dates must be YYYY-MM-DD.")
+    if end < start:
+        raise HTTPException(400, "The trip ends before it starts.")
+    if (end - start).days > 366:
+        raise HTTPException(400, "A trip can last at most a year.")
+    return name, start.isoformat(), end.isoformat()
 
 
 class PushSubscription(BaseModel):
@@ -318,19 +343,27 @@ def create_app(cfg: WebConfig) -> FastAPI:
         if month and not MONTH.match(month):
             raise HTTPException(400, "month must be YYYY-MM")
         with ro() as conn:
-            out = data.overview(conn, month or data.months(conn).name(date.today()))
+            m = month or data.months(conn).name(date.today())
+            out = data.overview(conn, m)
             out.update(groups_of(conn))
+            start, end = data.months(conn).bounds(m)
+            # The month's trips; the month in progress also shows the ones still to come.
+            today = date.today().isoformat()
+            ahead = start <= today <= end
+            out["trips"] = [t for t in trips.summaries(conn, groups=out["category_groups"])
+                            if (t["start"] <= end and t["end"] >= start) or (ahead and t["end"] >= today)]
+            out["trips_total"] = conn.execute("SELECT count(*) FROM trips").fetchone()[0]
             return out
 
     @app.get("/api/transactions")
     def transactions(month: str | None = None, category: str | None = None, q: str | None = None,
                      account: str | None = None, include_internal: bool = True, kind: str | None = None,
-                     limit: int = 50, offset: int = 0, dev: dict = Depends(device)):
+                     trip: int | None = None, limit: int = 50, offset: int = 0, dev: dict = Depends(device)):
         if month and not MONTH.match(month):
             raise HTTPException(400, "month must be YYYY-MM")
         with ro() as conn:
             out = data.transactions(conn, month=month, category=category, q=q, account=account,
-                                    include_internal=include_internal, kind=kind, limit=limit,
+                                    include_internal=include_internal, kind=kind, trip=trip, limit=limit,
                                     offset=max(0, offset))
             out.update(groups_of(conn))
             return out
@@ -761,6 +794,63 @@ def create_app(cfg: WebConfig) -> FastAPI:
                    VALUES (?,?,?,?,?,?,datetime('now'))""",
                 [(row["id"], i, *p) for i, p in enumerate(parts)])
         return {"id": row["id"], "parts": len(parts), "rebuilt": rebuild()}
+
+    # --- trips: what a stretch of days away cost -------------------------------------
+
+    def trip_list(conn) -> dict:
+        g = groups_of(conn)
+        return {"trips": trips.summaries(conn, groups=g["category_groups"]), **g}
+
+    @app.get("/api/trips")
+    def get_trips(dev: dict = Depends(device)):
+        with ro() as conn:
+            return trip_list(conn)
+
+    @app.post("/api/trips")
+    def add_trip(body: Trip, dev: dict = Depends(device)):
+        name, start, end = _check_trip(body)
+        with write_lock, closing(connect(cfg.core.db_path)) as conn, transaction(conn):
+            if conn.execute("SELECT count(*) FROM trips").fetchone()[0] >= 500:
+                raise HTTPException(400, "Too many trips.")
+            trip_id = conn.execute("INSERT INTO trips(name, start_date, end_date, created_at) VALUES (?,?,?,?)",
+                                   (name, start, end, utcnow())).lastrowid
+        with ro() as conn:
+            return {"id": trip_id, **trip_list(conn)}
+
+    @app.put("/api/trips/{trip_id}")
+    def edit_trip(trip_id: int, body: Trip, dev: dict = Depends(device)):
+        name, start, end = _check_trip(body)
+        with write_lock, closing(connect(cfg.core.db_path)) as conn, transaction(conn):
+            if not conn.execute("UPDATE trips SET name=?, start_date=?, end_date=? WHERE id=?",
+                                (name, start, end, trip_id)).rowcount:
+                raise HTTPException(404)
+        with ro() as conn:
+            return trip_list(conn)
+
+    @app.delete("/api/trips/{trip_id}")
+    def delete_trip(trip_id: int, dev: dict = Depends(device)):
+        with write_lock, closing(connect(cfg.core.db_path)) as conn, transaction(conn):
+            conn.execute("DELETE FROM trip_payments WHERE trip_id=?", (trip_id,))
+            if not conn.execute("DELETE FROM trips WHERE id=?", (trip_id,)).rowcount:
+                raise HTTPException(404)
+        with ro() as conn:
+            return trip_list(conn)
+
+    @app.put("/api/trips/{trip_id}/payments/{clean_id}")
+    def set_trip_payment(trip_id: int, clean_id: int, body: TripPayment, dev: dict = Depends(device)):
+        with write_lock, closing(connect(cfg.core.db_path)) as conn, transaction(conn):
+            if not conn.execute("SELECT 1 FROM trips WHERE id=?", (trip_id,)).fetchone():
+                raise HTTPException(404)
+            if not conn.execute("SELECT 1 FROM transactions_clean WHERE id=?", (clean_id,)).fetchone():
+                raise HTTPException(404)
+            if body.included is None:
+                conn.execute("DELETE FROM trip_payments WHERE trip_id=? AND clean_id=?", (trip_id, clean_id))
+            else:
+                conn.execute("""INSERT INTO trip_payments(trip_id, clean_id, included) VALUES (?,?,?)
+                                ON CONFLICT(trip_id, clean_id) DO UPDATE SET included=excluded.included""",
+                             (trip_id, clean_id, int(body.included)))
+        with ro() as conn:
+            return {"trips": trips.labels(conn).get(clean_id, [])}
 
     @app.post("/api/transactions/{tx_id}/one_off")
     def set_one_off(tx_id: int, body: OneOff, dev: dict = Depends(device)):

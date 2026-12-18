@@ -234,7 +234,7 @@ def test_app_start_applies_pending_migrations(tmp_path):
     cols = [r[1] for r in new.execute("PRAGMA table_info(accounts)")]
     assert {"display_name", "group_id", "source", "backfill_until"} <= set(cols)
     tables = {r[0] for r in new.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    assert {"account_groups", "card_statements", "card_plans", "statement_formats", "transaction_splits", "card_repayments"} <= tables
+    assert {"account_groups", "card_statements", "card_plans", "statement_formats", "transaction_splits", "card_repayments", "trips", "trip_payments"} <= tables
     assert "raw_id" in [r[1] for r in new.execute("PRAGMA table_info(transactions_clean)")]
 
 
@@ -520,3 +520,50 @@ def test_categories_have_colour_groups_the_owner_can_change(cfg):
     assert "category_groups" not in rules_edit.load(cfg.core.rules_path)
     assert app.put("/api/category_groups", json={"category": "groceries", "group": "red"}, headers=H).status_code == 400
     assert app.get("/api/rules").json()["category_groups"]["groceries"] == "food"
+
+
+def test_a_trip_holds_the_payments_in_its_dates_and_the_owner_can_change_them(cfg):
+    app = _device(cfg)
+    day = date.today().strftime("%Y-%m-")
+    r = app.post("/api/trips", json={"name": "Mountain day", "start": day + "01", "end": day + "02"}, headers=H)
+    assert r.status_code == 200
+    trip = r.json()["trips"][0]
+    # Money out in the dates counts; money in from a person does not.
+    assert (trip["name"], trip["total_ron"], trip["payments"]) == ("Mountain day", 45.2, 1)
+    assert trip["by_category"] == {"groceries": 45.2} and trip["by_group"] == {"food": 45.2}
+    lidl = _ids(app)["Lidl"]
+    assert lidl["trips"] == [{"id": trip["id"], "name": "Mountain day"}]
+    assert [t["payee"] for t in app.get(f"/api/transactions?trip={trip['id']}").json()["transactions"]] == ["Lidl"]
+    # Taken out by hand, then back to automatic.
+    url = f"/api/trips/{trip['id']}/payments/{lidl['id']}"
+    assert app.put(url, json={"included": False}, headers=H).json()["trips"] == []
+    assert app.get("/api/trips").json()["trips"][0]["total_ron"] == 0
+    assert app.put(url, json={"included": None}, headers=H).json()["trips"][0]["id"] == trip["id"]
+    # Moved: a trip that does not cover the date takes a payment added by hand.
+    later = app.post("/api/trips", json={"name": "Later", "start": "2099-01-01", "end": "2099-01-07"}, headers=H).json()["id"]
+    app.put(f"/api/trips/{later}/payments/{lidl['id']}", json={"included": True}, headers=H)
+    assert {t["name"] for t in _ids(app)["Lidl"]["trips"]} == {"Mountain day", "Later"}
+    bad = {"name": "x", "start": day + "05", "end": day + "01"}
+    assert app.post("/api/trips", json=bad, headers=H).status_code == 400
+    assert app.put(f"/api/trips/{later}", json={"name": "Ski week", "start": "2099-01-01", "end": "2099-01-08"},
+                   headers=H).status_code == 200
+    assert app.delete(f"/api/trips/{later}", headers=H).status_code == 200
+    assert [t["name"] for t in app.get("/api/trips").json()["trips"]] == ["Mountain day"]
+    from bankhub import db
+    with db.connect_readonly(cfg.core.db_path) as conn:
+        assert conn.execute("SELECT count(*) FROM trip_payments WHERE trip_id = ?", (later,)).fetchone()[0] == 0
+    assert "Mountain day" in app.get("/api/export.csv").text
+
+
+def test_month_shows_its_trips_and_in_the_month_in_progress_the_ones_to_come(cfg):
+    from datetime import timedelta
+    app = _device(cfg)
+    today = date.today()
+    soon = (today + timedelta(days=40)).isoformat()
+    app.post("/api/trips", json={"name": "Ahead", "start": soon, "end": soon}, headers=H)
+    app.post("/api/trips", json={"name": "Long ago", "start": "2020-01-01", "end": "2020-01-02"}, headers=H)
+    now = app.get("/api/overview").json()
+    assert [t["name"] for t in now["trips"]] == ["Ahead"] and now["trips_total"] == 2
+    # A past month shows only its own.
+    assert app.get("/api/overview?month=2020-01").json()["trips"][0]["name"] == "Long ago"
+    assert "category_groups" in app.get("/api/trips").json()

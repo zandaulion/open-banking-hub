@@ -17,7 +17,8 @@ README alone, and never expose the app to the public internet.
 - All test data is synthetic. `tests/test_publish_hygiene.py` fails on real-looking IBANs, private
   hostnames, email addresses, keys and home paths: never weaken it to make a commit pass.
 - The privacy boundary is `transactions_clean` (`ledger.CLEAN_COLUMNS`) and `bankhub.queries`: the MCP
-  server reads nothing else. Never add names, IBANs or descriptions there.
+  server reads nothing else, apart from trips' dates and the owner's picks (`trips.summaries(named=False)`,
+  which never selects a trip's name). Never add names, IBANs, descriptions or notes there.
 - `bankhub mcp-http` (`mcp_remote.py`, `mcp_auth.py`) is the only part meant to face the internet. It
   serves the same redacted tools and nothing else; keep it read-only, behind OAuth and the owner's
   pairing code, and never mount the app's routes on it.

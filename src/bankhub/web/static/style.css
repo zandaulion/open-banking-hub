@@ -276,7 +276,7 @@ main#view { touch-action: pan-y; will-change: transform; }
   .m-week { grid-column: 1 / -1; order: 3; }
   .m-cats { grid-column: span 3; order: 4; }
   .m-payees { grid-column: span 3; order: 5; }
-  .m-oneoffs, .m-groups { grid-column: span 3; order: 6; }
+  .m-oneoffs, .m-groups, .m-trips { grid-column: span 3; order: 6; }
   .m-foot { grid-column: 1 / -1; order: 9; }
 
   /* Activity: one wide card, rows laid out as a table. */
@@ -330,7 +330,7 @@ main#view { touch-action: pan-y; will-change: transform; }
 }
 /* Narrower laptops and tablets in landscape: half and half, and the tables across the whole width. */
 @media (min-width: 900px) and (max-width: 1199px) {
-  .m-hero, .m-trend, .m-cats, .m-payees, .m-oneoffs, .m-groups, .r-summary, .r-chart { grid-column: span 3; }
+  .m-hero, .m-trend, .m-cats, .m-payees, .m-oneoffs, .m-groups, .m-trips, .r-summary, .r-chart { grid-column: span 3; }
   .r-list, .r-income { grid-column: 1 / -1; }
   main#view[data-layout="settings"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -385,3 +385,22 @@ main#view { touch-action: pan-y; will-change: transform; }
 .colour-rows .colour-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; }
 .colour-rows .colour-row .name { display: flex; align-items: center; }
 .colour-rows select { max-width: 55%; }
+.tile.owing .value { color: var(--text-muted); }
+.tile-note { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+
+/* Trips */
+.trip-dates { display: flex; gap: 10px; }
+.trip-dates .field { flex: 1; }
+.trip-head:not(:empty) { margin: 4px 0 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
+.trip-head .row-sub { align-items: center; }
+.trip-empty .row-head { align-items: center; flex-wrap: wrap; gap: 6px; }
+.badge.trip-now { background: var(--accent); color: #fff; }
+.m-trips .name .badge, .card .rows .name .badge { margin-left: 6px; vertical-align: 1px; }
+.daysep-btn { display: flex; width: 100%; justify-content: space-between; align-items: baseline; background: none; border: 0; padding: 0;
+  font: inherit; color: inherit; text-transform: inherit; letter-spacing: inherit; cursor: pointer; text-align: left; }
+.daysep-add { text-transform: none; letter-spacing: 0; color: var(--accent); opacity: .75; }
+.daysep-btn:hover .daysep-add, .daysep-btn:focus-visible .daysep-add { opacity: 1; }
+.trip-head .strip { margin: 8px 0 4px; }
+.trip-cats { margin: 0 0 6px; }
+.trip-cats li { padding: 5px 0; }
+.trip-cats .amt { font-weight: 500; }

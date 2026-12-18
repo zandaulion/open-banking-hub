@@ -104,12 +104,13 @@ def requests_last_24h(conn: sqlite3.Connection, account_id: int) -> int:
 
 def _carry_over(conn: sqlite3.Connection, account_id: int, pending_id: int, seen: set[int]) -> None:
     """A blocked payment that settled under a new reference keeps what the owner did to it (its category,
-    its split): moved to the settled payment with the same amount within a week, if that has none yet."""
+    its split, a trip it was added to or taken out of): moved to the settled payment with the same amount within a week, if that has none yet."""
     p = conn.execute("SELECT amount_minor, booking_date FROM transactions_raw WHERE id=?", (pending_id,)).fetchone()
     if not p or not p["booking_date"]:
         return
     has_own = conn.execute("SELECT 1 FROM transaction_overrides WHERE raw_id=? UNION ALL"
-                           " SELECT 1 FROM transaction_splits WHERE raw_id=?", (pending_id, pending_id)).fetchone()
+                           " SELECT 1 FROM transaction_splits WHERE raw_id=? UNION ALL"
+                           " SELECT 1 FROM trip_payments WHERE clean_id=?", (pending_id, pending_id, pending_id)).fetchone()
     if not has_own:
         return
     for row in conn.execute(
@@ -121,6 +122,7 @@ def _carry_over(conn: sqlite3.Connection, account_id: int, pending_id: int, seen
         if row["id"] in seen:
             conn.execute("UPDATE transaction_overrides SET raw_id=? WHERE raw_id=?", (row["id"], pending_id))
             conn.execute("UPDATE transaction_splits SET raw_id=? WHERE raw_id=?", (row["id"], pending_id))
+            conn.execute("UPDATE OR IGNORE trip_payments SET clean_id=? WHERE clean_id=?", (row["id"], pending_id))
             return
 
 

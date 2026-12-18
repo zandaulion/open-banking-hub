@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.11.0 (2026-12-18)
+
+- Trips: give a day out or a holiday its dates and a name and see what it cost altogether, whatever the
+  categories. Payments in those days join it, except regular payments and transfers between your own
+  accounts; a booking paid weeks before is added from the payment's sheet, and any payment can be taken out.
+  Start one from Month, from a day's header in Activity, or from a payment (Trip → New trip…). Month shows the
+  trip under way, the ones coming up with what is already paid ahead, and the month's own; All trips lists
+  every one, past trips included. Activity filters by trip. The AI assistant has a new tool,
+  `get_trips`, which sees trips by date and total, never by name. Exports include trips.
+- The Left tile on Month is grey, with "not spare: you owe", while the month ends owing, like the chart.
+
 ## 0.10.1 (2026-12-17)
 
 - Money left in a month that still ends owing is drawn grey, "Not used for debt yet", not green. Green

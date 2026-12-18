@@ -190,6 +190,12 @@ and its own `web.db` for invitations and devices.
   The rebuild adds a clean row per part (id minus the split's id, `raw_id` pointing at the payment) and
   takes the parts off the payment's own row, so totals never count anything twice. Reports join raw rows
   on `raw_id`. Notes are never copied into `transactions_clean`, so the MCP server cannot read them.
+- **Trips:** `trips` is a named date range; `trip_payments` holds the owner's changes (a clean id added from
+  outside the range, or taken out). A trip's payments are worked out when asked (`bankhub/trips.py`): money
+  out and refunds booked or blocked in the range, without regular payments or own transfers, plus and minus
+  the owner's changes. Payments keep their categories, so a trip is a view across the month, not a category.
+  A blocked payment's changes follow it when it settles, like its category and split. The MCP tool
+  `get_trips` never reads the names: trips are "trip 1", "trip 2" with dates and totals.
 - **Paid off debt:** a month's left-over and the smaller debt below the line are the same money, so the part
   of what was left that matches the drop in what was owed since the month before (`data.paid_down`, capped at
   what was left after what is still to come) is drawn apart as "paid off debt", not as "left over". The month

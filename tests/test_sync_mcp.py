@@ -82,6 +82,37 @@ def test_a_split_and_a_category_follow_a_blocked_payment_when_it_settles(conn, k
     assert [tuple(r) for r in conn.execute("SELECT raw_id, category FROM transaction_overrides")] == [(shop2, "gifts")]
 
 
+def test_a_payment_added_to_a_trip_stays_in_it_when_it_settles(conn, key_path):
+    sync.register_session(conn, session("Revolut", [("rev-ron", "RON", "CACC")]))
+    acc = conn.execute("SELECT * FROM accounts").fetchone()
+    first = [[tx("300", "2026-12-10", status="PDNG", ref="hotel-pending")]]
+    sync.sync_account(conn, EnableBanking("app", key_path, transport=fake_bank(first, [])), acc, backfill=True)
+    hotel = conn.execute("SELECT id FROM transactions_raw").fetchone()[0]
+    trip = conn.execute("INSERT INTO trips(name, start_date, end_date, created_at) VALUES ('t', '2027-01-25', '2027-01-31', '')").lastrowid
+    conn.execute("INSERT INTO trip_payments(trip_id, clean_id, included) VALUES (?, ?, 1)", (trip, hotel))
+    settled = [[tx("300", "2026-12-11", ref="hotel-booked")]]
+    sync.sync_account(conn, EnableBanking("app", key_path, transport=fake_bank(settled, [])), acc,
+                      backfill=False, force=True)
+    hotel2 = conn.execute("SELECT id FROM transactions_raw WHERE status = 'BOOK'").fetchone()[0]
+    assert hotel2 != hotel and [tuple(r) for r in conn.execute("SELECT trip_id, clean_id FROM trip_payments")] == [(trip, hotel2)]
+
+
+def test_the_assistant_sees_trips_by_date_never_by_name(conn, rules, tmp_path):
+    import asyncio
+    from bankhub.mcp_server import build_server
+    from conftest import store
+
+    sync.register_session(conn, session("Revolut", [("rev-ron", "RON", "CACC")]))
+    store(conn, "rev-ron", [tx("120", "2026-12-20", name="Lidl"), tx("80", "2026-12-21", name="Lidl")])
+    ledger.rebuild(conn, rules)
+    conn.execute("INSERT INTO trips(name, start_date, end_date, created_at) VALUES ('Secret hideaway', '2026-12-20', '2026-12-20', '')")
+    conn.commit()
+    server = build_server(tmp_path / "bankhub.db")
+    result = asyncio.run(server.call_tool("get_trips", {}))
+    text = json.dumps([getattr(c, "text", "") for c in result.content])
+    assert "Secret" not in text and "trip 1" in text and "2026-12-20" in text and "120" in text
+
+
 def test_daily_budget_blocks_unattended_syncs(conn, key_path):
     sync.register_session(conn, session("Revolut", [("rev-ron", "RON", "CACC")]))
     acc = conn.execute("SELECT * FROM accounts").fetchone()
@@ -119,7 +150,7 @@ def test_mcp_tools_answer_from_clean_layer(conn, rules, tmp_path):
     tools = {t.name for t in asyncio.run(server.list_tools())}
     assert tools == {"get_sync_status", "get_balances", "query_transactions", "get_spending_summary",
                      "get_recurring_payments", "get_net_worth", "compare_periods", "get_credit_cards", "get_week_summary",
-                     "get_owed"}
+                     "get_owed", "get_trips"}
     result = asyncio.run(server.call_tool("query_transactions", {"date_from": "2026-10-01"}))
     text = json.dumps([getattr(c, "text", "") for c in result.content])
     assert "Lidl" in text and "individual" in text

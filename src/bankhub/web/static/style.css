@@ -24,6 +24,7 @@
     --surface-0: #111110;
     --surface-1: #1a1a19;
     --surface-2: #262624;
+    --seg-on: #3b3a37;
     --line: #34332f;
     --text-primary: #f0efec;
     --text-secondary: #c3c2b7;
@@ -196,7 +197,7 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 
 /* Forms / sheet */
 label.field { display: block; margin: 10px 0; font-size: 13px; color: var(--text-secondary); }
-label.field input, label.field select {
+label.field input, label.field select, .sheet-sec > select {
   display: block; width: 100%; margin-top: 4px; padding: 10px 12px; border-radius: 10px;
   border: 1px solid var(--line); background: var(--surface-1); color: var(--text-primary); font: inherit;
 }
@@ -404,3 +405,30 @@ main#view { touch-action: pan-y; will-change: transform; }
 .trip-cats { margin: 0 0 6px; }
 .trip-cats li { padding: 5px 0; }
 .trip-cats .amt { font-weight: 500; }
+
+/* The payment sheet: a header, then sections */
+.pay-head { margin-bottom: 4px; }
+.pay-head .row-head { align-items: baseline; gap: 12px; }
+.pay-head h2 { margin: 0; overflow-wrap: anywhere; }
+.pay-amt { font-size: 20px; font-weight: 700; white-space: nowrap; }
+.pay-amt.credit { color: var(--down); }
+.pay-head p { margin: 4px 0 0; }
+.pay-desc { font-size: 13px; word-break: break-word; }
+.sheet-sec { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 10px; }
+.sheet-sec h3 { margin: 0 0 6px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted); }
+.sheet-sec label.field:first-of-type { margin-top: 4px; }
+.small-note { font-size: 13px; margin: 6px 0 0; }
+.field-label { font-size: 13px; color: var(--text-secondary); margin: 12px 0 6px; }
+.match-box label.field { margin-bottom: 0; }
+.seg { display: flex; border: 1px solid var(--line); border-radius: 10px; padding: 3px; gap: 3px; background: var(--surface-2); }
+.seg label { flex: 1; position: relative; cursor: pointer; }
+.seg input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.seg span { display: block; text-align: center; padding: 8px 6px; border-radius: 7px; font-size: 14px; color: var(--text-secondary); line-height: 1.25; }
+.seg input:checked + span { background: var(--seg-on, var(--surface-1)); color: var(--text-primary); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.15); }
+.seg input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
+.seg label.off { cursor: not-allowed; opacity: .45; }
+.linkbtn { background: none; border: 0; padding: 4px 0; font: inherit; font-size: 14px; color: var(--accent); cursor: pointer; }
+.linkbtn:disabled { opacity: .5; }
+.sheet-links { display: flex; align-items: center; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
+.sheet-sec h3 .badge { margin-left: 6px; text-transform: none; letter-spacing: 0; font-weight: 400; }
+.sheet-sec > select { margin-top: 0; }

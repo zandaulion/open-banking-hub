@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 0.11.1 (2027-01-01)
+
+- A payment's sheet is reorganised: the amount beside the payee, then Category, How it counts and Trip as
+  sections. Nothing is saved until Save (Cancel leaves it as it was); until now the one-off and trip choices
+  saved on their own while the category waited. "Apply to" is a switch between this payment and every payment
+  to the payee, the subcategory opens on request, and Split and Undo are links above the buttons.
+- Fixed: in the first days of January, before BNR publishes the new year's rates, adding a statement or
+  syncing failed with a server error. Foreign-currency amounts now keep the last rate held until BNR has
+  the new year.
+- Fixed: a bank that did not answer in time stopped the whole sync. It is now skipped, with a note, and the
+  other banks still sync.
+
 ## 0.11.0 (2026-12-18)
 
 - Trips: give a day out or a holiday its dates and a name and see what it cost altogether, whatever the

@@ -316,3 +316,32 @@ def test_a_rate_limit_after_some_progress_is_not_a_skipped_sync(conn, key_path):
                  (gap, gap, "2000-01-01", gap))
     result = sync.sync_all(conn, EnableBanking("app", key_path, transport=httpx.MockTransport(handler)))
     assert result.accounts[0].skipped is None and result.accounts[0].new == 1
+
+
+def test_a_bank_that_does_not_answer_does_not_stop_the_other_accounts(conn, key_path):
+    sync.register_session(conn, session("Revolut", [("rev-ron", "RON", "CACC"), ("rev-eur", "EUR", "CACC")]))
+    first = conn.execute("SELECT uid FROM accounts ORDER BY alias").fetchone()[0]
+    pages = [[tx("5", "2026-12-30")]]
+    inner = fake_bank(pages, [])
+
+    def handler(request: httpx.Request):
+        if first in request.url.path:
+            raise httpx.ReadTimeout("timed out", request=request)
+        return inner.handle_request(request)
+    out = sync.sync_all(conn, EnableBanking("app", key_path, transport=httpx.MockTransport(handler)))
+    got = {a.alias: (a.skipped or "", a.fetched) for a in out.accounts}
+    assert len(got) == 2
+    assert sum("did not answer" in s for s, _ in got.values()) == 1
+    assert sum(n for _, n in got.values()) == 1
+
+
+def test_missing_bnr_year_does_not_stop_a_rebuild(conn):
+    from bankhub import fx
+    xml = ('<DataSet xmlns="https://www.bnr.ro/xsd"><Body><Cube date="2026-12-30">'
+           '<Rate currency="EUR">5.0900</Rate></Cube></Body></DataSet>')
+
+    def handler(request: httpx.Request):
+        return httpx.Response(200, text=xml) if "2026" in request.url.path else httpx.Response(502)
+    n = fx.fetch_years(conn, [2026, 2027], client=httpx.Client(transport=httpx.MockTransport(handler)))
+    assert n == 1
+    assert fx.RateTable(conn).to_ron(10, "EUR", "2027-01-01") == 50.9

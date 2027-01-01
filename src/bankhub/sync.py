@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlparse
 
+import httpx
+
 from .db import transaction, utcnow
 from .enablebanking import EnableBanking, EnableBankingError
 from .normalize import normalize, to_minor
@@ -392,6 +394,10 @@ def sync_all(conn: sqlite3.Connection, eb: EnableBanking, *, force: bool = False
                 r = AccountResult(alias=acc["alias"], skipped=(
                     "the bank's request limit was reached; it continues at the next sync" if limited
                     else f"bank error {e.status}"))
+            except httpx.TransportError as e:
+                # The bank did not answer (a timeout, a dropped connection): the other accounts still sync.
+                print(f"{acc['alias']}: {type(e).__name__}", file=sys.stderr)
+                r = AccountResult(alias=acc["alias"], skipped="the bank did not answer in time; it continues at the next sync")
             out.accounts.append(r)
             conn.execute("INSERT INTO sync_results(run_id, account_id, at, fetched, new, skipped) VALUES (?,?,?,?,?,?)",
                          (run, acc["id"], utcnow(), r.fetched, r.new, r.skipped))

@@ -1,6 +1,7 @@
 """Official BNR (National Bank of Romania) exchange rates, RON per unit."""
 
 import sqlite3
+import sys
 import xml.etree.ElementTree as ET
 from bisect import bisect_right
 from datetime import date
@@ -29,9 +30,16 @@ def fetch_years(conn: sqlite3.Connection, years: list[int], client: httpx.Client
     try:
         count = 0
         for year in years:
-            r = client.get(YEAR_URL.format(year=year))
-            r.raise_for_status()
-            rows = parse_bnr_xml(r.text)
+            # A year BNR has not published yet (the first days of January) or a BNR outage must not stop
+            # a sync or an import: amounts keep the last rate held until the next try.
+            try:
+                r = client.get(YEAR_URL.format(year=year))
+                r.raise_for_status()
+                rows = parse_bnr_xml(r.text)
+            except (httpx.HTTPError, ET.ParseError) as e:
+                print(f"BNR rates for {year} not available now ({type(e).__name__}); using the last rate held",
+                      file=sys.stderr)
+                continue
             conn.executemany("INSERT OR REPLACE INTO fx_rates(date, currency, rate_ron) VALUES (?,?,?)", rows)
             count += len(rows)
         return count

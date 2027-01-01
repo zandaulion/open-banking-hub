@@ -1274,38 +1274,59 @@ function openRuleEditor(rule, categories) {
 }
 
 // ---------------------------------------------------------------- recategorize a payment
+// A segmented switch: two or three choices side by side (radio buttons underneath, for keyboards and readers).
+function segmented(name, label, options, value) {
+  const inputs = options.map(([v]) => h('input', { type: 'radio', name, value: v, checked: v === value }));
+  const el = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': label },
+    options.map(([v, text, disabled], i) => {
+      if (disabled) inputs[i].disabled = true;
+      return h('label', { class: disabled ? 'off' : '' }, inputs[i], h('span', {}, text));
+    }));
+  return { el, value: () => (inputs.find((i) => i.checked) || {}).value, set: (v) => { for (const i of inputs) i.checked = i.value === v; },
+           onChange: (fn) => inputs.forEach((i) => i.addEventListener('change', fn)) };
+}
+const sheetSection = (title, ...children) => h('section', { class: 'sheet-sec' }, h('h3', {}, title), ...children);
+
+// A payment: its category (for it alone, or every payment to the payee), whether it counts, and its trip.
+// Nothing is saved until Save; Cancel leaves the payment as it was.
 async function openTxSheet(t, onDone) {
   if (!state.categories) state.categories = (await api('rules')).categories;
   // A part of a split payment is changed through its split.
   if (t.is_part) return openSplitSheet(t, onDone);
   const isOwn = !!t.is_internal_transfer, isIn = t.amount > 0;
   const canSplit = !isOwn && !isIn && t.kind !== 'dependent';
-  const head = [
-    h('h2', {}, t.payee || '—'),
-    h('p', { class: 'muted', style: 'margin:4px 0 0' }, `${dayLabel(t.booking_date)} · ${money(t.amount, t.currency)} · ${t.account_name || t.account_alias}`),
-    t.description && t.description !== t.payee ? h('p', { class: 'faint', style: 'margin:4px 0 0;font-size:13px;word-break:break-word' }, t.description) : '',
-    h('p', { style: 'margin:10px 0 0' }, 'Now: ', h('strong', {}, pretty(t.category) + (t.subcategory ? ` · ${pretty(t.subcategory)}` : '')),
-      t.overridden ? h('span', { class: 'badge', style: 'margin-left:6px' }, 'changed by you') : ''),
-  ];
+  const head = h('header', { class: 'pay-head' },
+    h('div', { class: 'row-head' }, h('h2', {}, t.payee || '—'),
+      h('span', { class: `pay-amt num ${isIn ? 'credit' : ''}` }, `${isIn ? '+' : ''}${money(t.amount, t.currency)}`)),
+    h('p', { class: 'muted' }, `${dayLabel(t.booking_date)} · ${t.account_name || t.account_alias}${t.status === 'pending' ? ' · pending' : ''}`),
+    t.description && t.description !== t.payee ? h('p', { class: 'faint pay-desc' }, t.description) : '');
   let sheet;
   if (isOwn) {
-    sheet = sheetOpen(...head, h('p', { class: 'muted' }, 'This is a transfer between your own accounts, so it is left out of spending and has no category.'),
+    sheet = sheetOpen(head, h('p', { class: 'muted' }, 'A transfer between your own accounts: it is left out of spending and has no category.'),
       h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => sheet.close() }, 'Close')));
     return;
   }
-  const picker = categoryPicker(state.categories, t.category === 'uncategorized' ? '' : t.category, t.subcategory);
-  // One-offs and payments already changed by hand are about this payment, not the payee.
-  const oneByDefault = isIn || !!t.is_one_off || !!t.overridden;
-  const scopeAll = h('input', { type: 'radio', name: 'scope', value: 'payee', checked: !oneByDefault, disabled: isIn });
-  const scopeOne = h('input', { type: 'radio', name: 'scope', value: 'one', checked: oneByDefault });
-  // "All payments to this payee": show what the rule will match, editable, with a live count.
-  const matchInput = h('input', { autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
-  const matchInfo = h('p', { class: 'faint', style: 'margin:4px 0 0;font-size:13px' });
-  const matchBox = h('div', { hidden: true }, h('label', { class: 'field' }, 'Matches payments containing', matchInput), matchInfo);
+
+  // --- category ---
+  const startCat = t.category === 'uncategorized' ? '' : t.category;
+  const picker = categoryPicker(state.categories, startCat, t.subcategory);
+  const [catField, subField] = picker.fields;
+  // The section's heading already says Category.
+  if (catField.firstChild.nodeType === Node.TEXT_NODE) catField.firstChild.remove();
+  catField.querySelector('select').setAttribute('aria-label', 'Category');
+  subField.hidden = !t.subcategory;
+  const addSub = h('button', { class: 'linkbtn', hidden: !!t.subcategory, onclick: () => { subField.hidden = false; addSub.hidden = true; subField.querySelector('input').focus(); } }, '+ subcategory');
+  // One-offs, money in and payments already changed by hand are about this payment, not the payee.
+  const scope = segmented('scope', 'Apply to', [['one', 'This payment'], ['payee', isIn ? 'All from this payee' : 'All to this payee', isIn]],
+    isIn || t.is_one_off || t.overridden ? 'one' : 'payee');
+  const startScope = scope.value();
+  const matchInput = h('input', { autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'aria-label': 'Matches payments containing' });
+  const matchInfo = h('p', { class: 'faint small-note' });
+  const matchBox = h('div', { class: 'match-box', hidden: true }, h('label', { class: 'field' }, 'Matches payments containing', matchInput), matchInfo);
   let ruleInfo = null, previewTimer = null;
-  const describe = (p, note) => {
-    matchInfo.textContent = `${p.count} payment${p.count === 1 ? '' : 's'}, ${ron(p.outflow_ron)} spent` +
-      (p.examples.length ? ` · e.g. ${p.examples.slice(0, 3).join(', ')}` : '') + (note ? ` · ${note}` : '');
+  const describe = (pv, note) => {
+    matchInfo.textContent = `${pv.count} payment${pv.count === 1 ? '' : 's'}, ${ron(pv.outflow_ron)} spent` +
+      (pv.examples.length ? ` · e.g. ${pv.examples.slice(0, 3).join(', ')}` : '') + (note ? ` · ${note}` : '');
   };
   const existingNote = () => ruleInfo && ruleInfo.existing && ruleInfo.existing.patterns.includes(matchInput.value.trim().toLowerCase())
     ? `updates your rule "${ruleInfo.existing.name || ruleInfo.existing.patterns[0]}"`
@@ -1318,10 +1339,11 @@ async function openTxSheet(t, onDone) {
       try { describe(await api(`rules/preview?${new URLSearchParams({ pattern: v })}`), existingNote()); }
       catch (e) { matchInfo.textContent = e.message; }
     }, 300);
+    dirtyCheck();
   });
   const showMatch = async () => {
-    matchBox.hidden = !scopeAll.checked;
-    if (!scopeAll.checked || ruleInfo) return;
+    matchBox.hidden = scope.value() !== 'payee';
+    if (matchBox.hidden || ruleInfo) return;
     matchInfo.textContent = 'Checking…';
     try {
       ruleInfo = await api(`transactions/${t.id}/payee_rule`);
@@ -1329,84 +1351,108 @@ async function openTxSheet(t, onDone) {
       describe(ruleInfo.preview, existingNote());
     } catch (e) { matchInfo.textContent = e.message; }
   };
-  scopeAll.addEventListener('change', showMatch);
-  scopeOne.addEventListener('change', showMatch);
+  scope.onChange(() => { showMatch(); dirtyCheck(); });
+  // Money in from a person: a spending category makes it money back, netted against that category.
+  const backNote = isIn && t.kind !== 'income' ? h('p', { class: 'faint small-note' },
+    'Paying you back for something? Choose what it was for, such as Restaurants for a share of a meal you paid: it then reduces that category. Money in › Transfer in keeps it as money in.') : '';
+  const splitNote = t.parts ? h('p', { class: 'faint small-note' },
+    `Split into ${t.parts} part${t.parts === 1 ? '' : 's'} out of ${money(t.payment_total, t.currency)}: this category is for what is left, ${money(-t.amount, t.currency)}.`) : '';
+
+  // --- how it counts ---
+  const limit = nf0.format(state.oneOffRon || 50000);
+  const counts = segmented('counts', 'How it counts', [['normal', 'Normal'], ['one_off', 'One-off: left out of totals']], t.is_one_off ? 'one_off' : 'normal');
+  const autoNote = h('p', { class: 'faint small-note' },
+    t.one_off_setting === null || t.one_off_setting === undefined
+      ? `Payments over ${limit} RON are one-offs automatically.`
+      : `Set by you. Payments over ${limit} RON are one-offs automatically.`);
+  counts.onChange(() => dirtyCheck());
+
+  // --- trip ---
+  const nowTrip = (t.trips || [])[0];
+  const tripSel = h('select', { 'aria-label': 'Trip' }, h('option', { value: '' }, 'Not on a trip'));
+  const tripSec = sheetSection('Trip', tripSel);
+  tripSec.hidden = true;
+  api('trips').then((r) => {
+    tripSel.append(...[...r.trips].reverse().map((x) => h('option', { value: x.id, selected: nowTrip && nowTrip.id === x.id }, `${x.name} · ${tripDates(x)}`)),
+      h('option', { value: 'new' }, 'New trip…'));
+    tripSec.hidden = false;
+  }).catch(() => {});
+  tripSel.addEventListener('change', () => {
+    if (tripSel.value === 'new') {
+      tripSel.value = nowTrip ? String(nowTrip.id) : '';
+      sheet.close();
+      openTripSheet(null, () => onDone(), { from: t.booking_date, payment: t.id });
+      return;
+    }
+    dirtyCheck();
+  });
+
+  // --- save ---
   const msg = h('p', { class: 'muted', role: 'status' });
-  const save = h('button', { class: 'btn primary' }, 'Save');
-  const reset = t.overridden ? h('button', { class: 'btn' }, 'Undo my change') : '';
+  const save = h('button', { class: 'btn primary', disabled: true }, 'Save');
+  const catSel = catField.querySelector('select');
+  const changes = () => {
+    const v = picker.value();
+    const catChanged = (v.category || '') !== startCat || (v.subcategory || null) !== (t.subcategory || null);
+    const scopeChanged = scope.value() !== startScope;
+    return {
+      // Switching to "All to this payee" with the same category still saves a rule; back to "This payment" alone does not.
+      category: !!v.category && (catChanged || (scope.value() === 'payee' && (scopeChanged || (ruleInfo && matchInput.value.trim() !== ruleInfo.pattern)))),
+      counts: counts.value() !== (t.is_one_off ? 'one_off' : 'normal'),
+      trip: (tripSel.value || '') !== (nowTrip ? String(nowTrip.id) : ''),
+    };
+  };
+  function dirtyCheck() { const c = changes(); save.disabled = !(c.category || c.counts || c.trip); msg.textContent = ''; }
+  for (const el of [catSel, catField.querySelector('input'), subField.querySelector('input')]) {
+    el.addEventListener('input', dirtyCheck); el.addEventListener('change', dirtyCheck);
+  }
   const finish = () => { sheet.close(); onDone(); };
   save.addEventListener('click', async () => {
+    const c = changes();
     const v = picker.value();
-    if (!v.category) { msg.textContent = 'Choose a category.'; return; }
-    save.disabled = true; msg.textContent = 'Saving and re-sorting…';
+    if (c.category && !v.category) { msg.textContent = 'Choose a category.'; return; }
+    save.disabled = true; msg.textContent = 'Saving…';
     try {
-      const body = { scope: scopeAll.checked ? 'payee' : 'one', ...v };
-      if (scopeAll.checked && matchInput.value.trim()) body.pattern = matchInput.value.trim();
-      await api(`transactions/${t.id}/category`, { method: 'POST', body });
-      state.categories = null;
+      if (c.counts) await api(`transactions/${t.id}/one_off`, { method: 'POST', body: { value: counts.value() === 'one_off' } });
+      if (c.trip) {
+        const want = tripSel.value ? +tripSel.value : null;
+        let labels = t.trips || [];
+        for (const x of labels) if (x.id !== want) labels = (await api(`trips/${x.id}/payments/${t.id}`, { method: 'PUT', body: { included: false } })).trips;
+        if (want && !labels.some((x) => x.id === want)) await api(`trips/${want}/payments/${t.id}`, { method: 'PUT', body: { included: true } });
+      }
+      if (c.category) {
+        msg.textContent = 'Saving and re-sorting…';
+        const body = { scope: scope.value(), ...v };
+        if (scope.value() === 'payee' && matchInput.value.trim()) body.pattern = matchInput.value.trim();
+        await api(`transactions/${t.id}/category`, { method: 'POST', body });
+        state.categories = null;
+      }
       finish();
     } catch (e) { msg.textContent = e.message; save.disabled = false; }
   });
-  if (reset) reset.addEventListener('click', async () => {
-    reset.disabled = true; msg.textContent = 'Undoing…';
-    try { await api(`transactions/${t.id}/category`, { method: 'DELETE' }); finish(); }
-    catch (e) { msg.textContent = e.message; reset.disabled = false; }
-  });
-  const oneOff = h('select', { 'aria-label': 'One-off' },
-    h('option', { value: 'auto', selected: t.one_off_setting === null || t.one_off_setting === undefined }, `Automatic (over ${nf0.format(state.oneOffRon || 50000)} RON)`),
-    h('option', { value: 'yes', selected: t.one_off_setting === 1 }, 'One-off: keep out of totals'),
-    h('option', { value: 'no', selected: t.one_off_setting === 0 }, 'Regular: always count it'));
-  oneOff.addEventListener('change', async () => {
-    msg.textContent = 'Saving…';
+  // Undo: the category and the one-off back to what the rules say. The trip is left as it is.
+  const mine = t.overridden || (t.one_off_setting !== null && t.one_off_setting !== undefined);
+  const undo = mine ? h('button', { class: 'linkbtn' }, 'Undo my changes') : '';
+  if (undo) undo.addEventListener('click', async () => {
+    undo.disabled = true; msg.textContent = 'Undoing…';
     try {
-      await api(`transactions/${t.id}/one_off`, { method: 'POST', body: { value: { auto: null, yes: true, no: false }[oneOff.value] } });
-      msg.textContent = 'Saved.';
-      sheetDirty = true;
-    } catch (e) { msg.textContent = e.message; }
+      if (t.one_off_setting !== null && t.one_off_setting !== undefined) await api(`transactions/${t.id}/one_off`, { method: 'POST', body: { value: null } });
+      if (t.overridden) await api(`transactions/${t.id}/category`, { method: 'DELETE' });
+      finish();
+    } catch (e) { msg.textContent = e.message; undo.disabled = false; }
   });
-  let sheetDirty = false;
-  setTimeout(showMatch, 0);
-  // Which trip it belongs to: automatic by date, or chosen here (a booking paid weeks before).
-  const tripField = h('label', { class: 'field', hidden: true }, 'Trip');
-  api('trips').then((r) => {
-    const now = (t.trips || [])[0];
-    const sel = h('select', { 'aria-label': 'Trip' }, h('option', { value: '' }, 'Not on a trip'),
-      [...r.trips].reverse().map((x) => h('option', { value: x.id, selected: now && now.id === x.id }, `${x.name} · ${tripDates(x)}`)),
-      h('option', { value: 'new' }, 'New trip…'));
-    sel.addEventListener('change', async () => {
-      if (sel.value === 'new') {
-        sel.value = now ? String(now.id) : '';
-        sheet.close();
-        openTripSheet(null, () => onDone(), { from: t.booking_date, payment: t.id });
-        return;
-      }
-      const want = sel.value ? +sel.value : null;
-      sel.disabled = true; msg.textContent = 'Saving…';
-      try {
-        let labels = t.trips || [];
-        for (const x of labels) if (x.id !== want) labels = (await api(`trips/${x.id}/payments/${t.id}`, { method: 'PUT', body: { included: false } })).trips;
-        if (want && !labels.some((x) => x.id === want)) labels = (await api(`trips/${want}/payments/${t.id}`, { method: 'PUT', body: { included: true } })).trips;
-        t.trips = labels;
-        msg.textContent = 'Saved.'; sheetDirty = true;
-      } catch (e) { msg.textContent = e.message; }
-      sel.disabled = false;
-    });
-    tripField.append(sel); tripField.hidden = false;
-  }).catch(() => {});
-  // Money in from a person: a spending category makes it money back, netted against that category.
-  const backNote = isIn && t.kind !== 'income' ? h('p', { class: 'faint', style: 'margin:4px 0 8px;font-size:13px' },
-    'Paying you back for something? Choose what it was for, such as Restaurants for a share of a meal you paid: it then reduces that category. Money in › Transfer in keeps it as money in.') : '';
-  const splitBtn = canSplit ? h('button', { class: 'btn', onclick: () => openSplitSheet(t, onDone).catch(fail) }, t.parts ? 'Change the split' : 'Split…') : '';
-  const splitNote = t.parts ? h('p', { class: 'faint', style: 'margin:4px 0 8px;font-size:13px' },
-    `Split: ${t.parts} part${t.parts === 1 ? "" : "s"} carved out of ${money(t.payment_total, t.currency)}. The category below is for what is left, ${money(-t.amount, t.currency)}.`) : '';
-  sheet = sheetOpen(...head, splitNote, ...picker.fields, backNote,
-    h('label', { class: 'toggle' }, scopeAll, isIn ? 'All payments from this payee (spending only)' : 'All payments to this payee (saved as one of your rules)'),
-    matchBox,
-    h('label', { class: 'toggle' }, scopeOne, 'Only this payment'),
-    h('label', { class: 'field' }, `One-off${t.is_one_off ? ' (it is now)' : ''}`, oneOff),
-    tripField,
+  const splitLink = canSplit ? h('button', { class: 'linkbtn', onclick: () => openSplitSheet(t, onDone).catch(fail) }, t.parts ? 'Change the split ›' : 'Split this payment ›') : '';
+
+  sheet = sheetOpen(head,
+    h('section', { class: 'sheet-sec' }, h('h3', {}, 'Category', t.overridden ? h('span', { class: 'badge' }, 'changed by you') : ''), splitNote, catField, addSub, subField, backNote,
+      // Money in is changed one payment at a time: a rule only sorts money out.
+      isIn ? '' : [h('div', { class: 'field-label' }, 'Apply to'), scope.el, matchBox]),
+    sheetSection('How it counts', counts.el, autoNote),
+    tripSec,
+    splitLink || undo ? h('div', { class: 'sheet-links' }, splitLink, h('span', { style: 'flex:1' }), undo) : '',
     msg,
-    h('div', { class: 'actions' }, reset, splitBtn, h('span', { style: 'flex:1' }), h('button', { class: 'btn', onclick: () => { sheet.close(); if (sheetDirty) onDone(); } }, 'Close'), save));
+    h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => sheet.close() }, 'Cancel'), save));
+  setTimeout(showMatch, 0);
 }
 
 // Split one payment into parts (cash from an ATM spent on several things). What the parts do not cover

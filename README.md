@@ -33,7 +33,7 @@ with bank-specific quirks described in [docs/BANKS.md](docs/BANKS.md).
     <td align="center"><img src="docs/screenshots/month-dark.png" alt="Month in dark mode" width="250"><br><strong>Dark mode</strong></td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/screenshots/payment-light.png" alt="A payment: change its category for this payment or the payee, or mark it as a one-off" width="250"><br><strong>A payment</strong></td>
+    <td align="center"><img src="docs/screenshots/payment-light.png" alt="A payment: its category for this payment or the payee, whether it counts, and its trip" width="250"><br><strong>A payment</strong></td>
     <td align="center"><img src="docs/screenshots/trips-light.png" alt="A trip: what a weekend away cost altogether, by category, with its payments" width="250"><br><strong>A trip</strong></td>
     <td align="center"><img src="docs/screenshots/accounts-light.png" alt="Accounts: balances, net worth, a credit card from its statements, a child's account in a group" width="250"><br><strong>Accounts</strong></td>
   </tr>

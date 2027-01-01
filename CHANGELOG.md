@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.11.2 (2027-01-01)
+
+- Fixed: a move between your own accounts that was still blocked (pending), such as a BRD card payment
+  topping up Revolut, counted as spending until it settled. The own-account rules now apply to blocked
+  payments too; matching the two sides of a transfer still waits until they settle.
+
 ## 0.11.1 (2027-01-01)
 
 - A payment's sheet is reorganised: the amount beside the payee, then Category, How it counts and Trip as

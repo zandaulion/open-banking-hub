@@ -461,3 +461,15 @@ def test_a_card_repayment_since_the_statement_brings_down_what_is_owed(conn, rul
     owed = queries.owed_history(conn, ends, today=date(2026, 11, 20))
     assert owed["before"]["cards_ron"] == 9849.84                   # the statement, before the payment
     assert owed["2026-10"]["cards_ron"] == round(9849.84 - 3000, 2)  # counted once, not twice
+
+
+def test_a_blocked_move_between_own_accounts_is_left_out_while_still_blocked(conn, rules):
+    from conftest import session, store, tx
+    sync.register_session(conn, session("Revolut", [("rev-ron", "RON", "CACC")]))
+    store(conn, "rev-ron", [tx("300", "2026-12-30", debit=False, text="Top-up by *1234", status="PDNG"),
+                            tx("20", "2026-12-30", name="Lidl", status="PDNG")])
+    ledger.rebuild(conn, rules)
+    got = {r["merchant"] or r["kind"]: (r["kind"], r["is_internal_transfer"]) for r in conn.execute(
+        "SELECT merchant, kind, is_internal_transfer FROM transactions_clean")}
+    assert ("internal", 1) in got.values()
+    assert sum(v[1] for v in got.values()) == 1

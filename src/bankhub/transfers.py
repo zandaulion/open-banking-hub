@@ -25,9 +25,12 @@ def detect(conn: sqlite3.Connection, rules: Rules, rates: RateTable) -> Transfer
     rows = conn.execute(
         """SELECT t.id, t.account_id, a.institution, t.entry_reference, t.booking_date, t.amount_minor,
                   t.currency, t.counterparty_iban, t.counterparty_has_account, t.remittance, t.bank_code,
-                  t.counterparty_name
+                  t.counterparty_name, t.status
            FROM transactions_raw t JOIN accounts a ON a.id = t.account_id
-           WHERE t.status = 'BOOK'""").fetchall()
+           WHERE t.status IN ('BOOK', 'PDNG')""").fetchall()
+    # Pairing waits for settled payments; the one-sided rules below also read blocked ones, which count in
+    # Month as soon as they arrive (a card top-up of Revolut is a move between own accounts while still blocked).
+    everything, rows = rows, [r for r in rows if r["status"] == "BOOK"]
     own_ibans: set[str] = set()
     dep_ibans: dict[str, int] = {}
     dependent: dict[int, int] = {}
@@ -55,7 +58,7 @@ def detect(conn: sqlite3.Connection, rules: Rules, rates: RateTable) -> Transfer
             internal.update((debits[0]["id"], credits[0]["id"]))
 
     # 2. One-sided rules: the counterparty is one of my IBANs, or a known own-account description.
-    for r in rows:
+    for r in everything:
         code_rule = rules.match_bank_code(r["bank_code"], r["amount_minor"] < 0)
         if code_rule and code_rule.internal:
             internal.add(r["id"])
